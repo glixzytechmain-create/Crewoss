@@ -1,0 +1,48 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@theme {
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Space Grotesk Variable", ui-sans-serif, sans-serif;
+
+  --color-bg: #07070b;
+  --color-surface: #0f0f16;
+  --color-surface-2: #161621;
+  --color-border: #23232f;
+  --color-muted: #8b8ba3;
+  --color-fg: #f4f4f8;
+  --color-brand: #8b5cf6;
+  --color-brand-2: #22d3ee;
+  --color-accent: #f472b6;
+  --color-success: #34d399;
+  --color-warning: #fbbf24;
+  --color-danger: #f87171;
+
+  --radius-xl: 1rem;
+  --radius-2xl: 1.25rem;
+}
+
+@layer base {
+  html, body, #root { height: 100%; }
+  body {
+    @apply bg-bg text-fg font-sans antialiased;
+    background-image:
+      radial-gradient(60rem 30rem at 10% -10%, rgb(139 92 246 / 0.18), transparent 60%),
+      radial-gradient(50rem 30rem at 110% 10%, rgb(34 211 238 / 0.12), transparent 60%);
+    background-attachment: fixed;
+  }
+  ::selection { background: rgb(139 92 246 / 0.4); }
+}
+
+@utility glass {
+  background: rgb(22 22 33 / 0.6);
+  backdrop-filter: blur(16px) saturate(140%);
+  border: 1px solid rgb(255 255 255 / 0.06);
+}
+
+@utility text-gradient {
+  background: linear-gradient(90deg, var(--color-brand), var(--color-brand-2), var(--color-accent));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
