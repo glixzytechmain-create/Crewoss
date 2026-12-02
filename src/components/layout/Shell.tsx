@@ -1,6 +1,7 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { NavLink, Outlet, Link, useLocation } from 'react-router'
 import { motion, AnimatePresence } from 'motion/react'
+import { MoreHorizontal, X } from 'lucide-react'
 import { NAV, type Surface } from './nav'
 import { cn } from '@/lib/utils'
 import { Logo } from '@/components/ui/Logo'
@@ -12,7 +13,9 @@ const LABEL: Record<Surface, string> = { app: 'Crew', manager: 'Manager', admin:
 export default function Shell({ surface }: { surface: Surface }) {
   const items = NAV[surface]
   const loc = useLocation()
-  const mobileItems = items.slice(0, 5)
+  const mobileItems = items.slice(0, 4)
+  const overflowItems = items.slice(4)
+  const [moreOpen, setMoreOpen] = useState(false)
 
   const tickClock = useCrewStore((s) => s.tickClock)
   const setRole = useCrewStore((s) => s.setRole)
@@ -140,7 +143,7 @@ export default function Shell({ surface }: { surface: Surface }) {
           className="fixed inset-x-0 bottom-0 z-30 flex border-t border-rule bg-paper/95 backdrop-blur md:hidden"
         >
           {mobileItems.map(({ label, to, icon: Icon }) => (
-            <NavLink key={to} to={to} className="flex-1">
+            <NavLink key={to} to={to} className="flex-1" onClick={() => setMoreOpen(false)}>
               {({ isActive }) => (
                 <div
                   className={cn(
@@ -154,7 +157,57 @@ export default function Shell({ surface }: { surface: Surface }) {
               )}
             </NavLink>
           ))}
+          {overflowItems.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setMoreOpen((v) => !v)}
+              className={cn(
+                'flex flex-1 min-h-[52px] flex-col items-center justify-center gap-1 px-1 py-1.5 text-[11px]',
+                moreOpen ? 'text-orange font-medium' : 'text-muted',
+              )}
+              aria-expanded={moreOpen}
+              aria-label="More pages"
+            >
+              <MoreHorizontal className="size-4" />
+              <span>More</span>
+            </button>
+          )}
         </nav>
+
+        {/* Mobile More Sheet */}
+        {moreOpen && (
+          <div className="fixed inset-0 z-40 bg-ink/40 md:hidden" onClick={() => setMoreOpen(false)}>
+            <div
+              className="fixed inset-x-0 bottom-[53px] border-t border-rule bg-paper p-4 shadow-lg"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="mb-3 flex items-center justify-between">
+                <span className="mono-label">All {LABEL[surface]} pages</span>
+                <button
+                  type="button"
+                  onClick={() => setMoreOpen(false)}
+                  className="p-1 text-muted hover:text-ink"
+                  aria-label="Close menu"
+                >
+                  <X className="size-4" />
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {overflowItems.map(({ label, to, icon: Icon }) => (
+                  <Link
+                    key={to}
+                    to={to}
+                    onClick={() => setMoreOpen(false)}
+                    className="flex min-h-[44px] items-center gap-2.5 rounded-[var(--radius-sharp)] border border-rule bg-white px-3 py-2 text-[13px] font-medium text-ink"
+                  >
+                    <Icon className="size-4 text-muted" />
+                    <span>{label}</span>
+                  </Link>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   )

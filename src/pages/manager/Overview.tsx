@@ -1,5 +1,6 @@
 import { Link } from 'react-router'
 import { AlertTriangle, Check, KeyRound, ShieldAlert, X } from 'lucide-react'
+import { toast } from 'sonner'
 import { Tag, StatusDot } from '@/components/ui/StatusDot'
 import { useCrewStore, getCheckedInEmployeeIds, getShiftStatus, TODAY_STR } from '@/lib/store'
 import { formatClockDate, formatClockTime } from '@/lib/mockApi'
@@ -46,8 +47,19 @@ export default function ManagerOverview() {
             {activeKey && (
               <>
                 <span className="text-rule-2">|</span>
-                <span className="font-mono text-[12px] text-ink">
-                  Live Key: <strong>{activeKey.code}</strong> ({Math.max(0, Math.ceil((activeKey.expiresAt - clockMs) / 1000))}s)
+                <span className="inline-flex items-center gap-2 font-mono text-[12px] text-ink">
+                  Live Key: <strong>{activeKey.code}</strong>
+                  <span className="inline-block h-1.5 w-14 overflow-hidden rounded-full bg-paper-3">
+                    <span
+                      className={`block h-full origin-left transition-transform duration-200 ease-out ${
+                        Math.ceil((activeKey.expiresAt - clockMs) / 1000) <= 10 ? 'bg-orange' : 'bg-green'
+                      }`}
+                      style={{
+                        transform: `scaleX(${Math.max(0, Math.min(1, (activeKey.expiresAt - clockMs) / 60000))})`,
+                      }}
+                    />
+                  </span>
+                  <span>({Math.max(0, Math.ceil((activeKey.expiresAt - clockMs) / 1000))}s)</span>
                 </span>
               </>
             )}
@@ -117,7 +129,10 @@ export default function ManagerOverview() {
                         {status === 'late' && emp && site && (
                           <button
                             type="button"
-                            onClick={() => issueManagerKey(emp.id, site.id)}
+                            onClick={() => {
+                              const k = issueManagerKey(emp.id, site.id)
+                              toast.success(`Issued ManagerKey ${k.code} for ${emp.name}`)
+                            }}
                             className="border border-rule bg-paper px-2.5 py-1 font-mono text-[11px] uppercase tracking-[0.06em] text-ink hover:bg-paper-2"
                           >
                             Send Key
@@ -222,7 +237,10 @@ export default function ManagerOverview() {
                       <div className="flex gap-1.5">
                         <button
                           type="button"
-                          onClick={() => reviewLeave(l.id, 'approved')}
+                          onClick={() => {
+                            reviewLeave(l.id, 'approved')
+                            toast.success(`Approved leave for ${emp?.name ?? 'crew member'}`)
+                          }}
                           className="p-2 border border-rule bg-paper hover:bg-green hover:text-white"
                           aria-label="Approve leave"
                         >
@@ -230,7 +248,10 @@ export default function ManagerOverview() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => reviewLeave(l.id, 'rejected')}
+                          onClick={() => {
+                            reviewLeave(l.id, 'rejected')
+                            toast.info(`Declined leave for ${emp?.name ?? 'crew member'}`)
+                          }}
                           className="p-2 border border-rule bg-paper hover:bg-red hover:text-white"
                           aria-label="Reject leave"
                         >
