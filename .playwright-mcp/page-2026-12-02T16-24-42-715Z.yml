@@ -1,0 +1,285 @@
+- generic [ref=f51e2]:
+  - generic [ref=f51e3]:
+    - banner [ref=f51e4]:
+      - generic [ref=f51e5]:
+        - link "CrewOS home" [ref=f51e6] [cursor=pointer]:
+          - /url: /
+          - generic [ref=f51e7]: CrewOS
+        - link "Open the app" [ref=f51e16] [cursor=pointer]:
+          - /url: /app
+    - main [ref=f51e19]:
+      - generic [ref=f51e21]:
+        - generic [ref=f51e22]:
+          - generic [ref=f51e23]: Workforce OS · built for hourly crews
+          - heading "Clock-in your crew can't fake." [level=1] [ref=f51e26]: Clock-inyour crewcan't fake.
+          - paragraph [ref=f51e27]: CrewOS verifies every shift with a one-time ManagerKey PIN and a geofenced check-in. No buddy punching. No paper sheets. No background tracking.
+          - generic [ref=f51e28]:
+            - link "Open the employee app" [ref=f51e29] [cursor=pointer]:
+              - /url: /app
+            - link "See the manager view" [ref=f51e32] [cursor=pointer]:
+              - /url: /manager
+          - generic [ref=f51e33]:
+            - generic [ref=f51e34]:
+              - generic [ref=f51e35]: ONE-TIME
+              - generic [ref=f51e36]: PIN
+            - generic [ref=f51e37]:
+              - generic [ref=f51e38]: GEOFENCED
+              - generic [ref=f51e39]: check-in
+            - generic [ref=f51e40]:
+              - generic [ref=f51e41]: "NO"
+              - generic [ref=f51e42]: tracking
+            - generic [ref=f51e43]:
+              - generic [ref=f51e44]: OFFLINE
+              - generic [ref=f51e45]: ready
+        - generic [ref=f51e47]:
+          - generic [ref=f51e48]:
+            - generic [ref=f51e49]: CrewOS · Employee
+            - generic [ref=f51e50]: MON 02 DEC · 07:58
+          - generic [ref=f51e51]:
+            - generic [ref=f51e52]:
+              - generic [ref=f51e53]:
+                - generic [ref=f51e54]: Check-in
+                - generic [ref=f51e55]: Downtown site
+                - generic [ref=f51e56]: 08:00 — 16:00 · Line cook
+              - generic [ref=f51e57]: On site
+            - generic [ref=f51e61]:
+              - generic [ref=f51e62]: Amara Okafor
+              - generic [ref=f51e63]: EMP-1042
+            - generic [ref=f51e64]:
+              - generic [ref=f51e65]:
+                - generic [ref=f51e66]: ManagerKey
+                - generic [ref=f51e67]: expires 0:54
+              - group "ManagerKey PIN" [ref=f51e68]:
+                - generic [ref=f51e69]: "4"
+                - generic [ref=f51e70]: "8"
+                - generic [ref=f51e71]: "2"
+                - generic [ref=f51e72]: "9"
+                - generic [ref=f51e73]: "|"
+              - generic [ref=f51e76]:
+                - generic [ref=f51e77]: Issued by J. Ruiz · 07:57
+                - generic [ref=f51e78]: single use
+            - generic [ref=f51e80]:
+              - generic: Downtown site
+              - generic: Inside · 42 m
+          - generic [ref=f51e87]:
+            - generic [ref=f51e88]: Location read once
+            - generic [ref=f51e90]: Confirm check-in
+      - generic [ref=f51e94]:
+        - generic [ref=f51e95]:
+          - generic [ref=f51e96]: The problem
+          - heading "A shared PIN is not a check-in." [level=2] [ref=f51e99]
+          - generic [ref=f51e100]:
+            - paragraph [ref=f51e101]: "Paper sheets and a code taped to the fridge let one person clock in for three. CrewOS makes each check-in a signed event: a live one-time code from a supervisor, a location the employee is actually standing in, and a timestamp that can't be edited later."
+            - list [ref=f51e102]:
+              - listitem [ref=f51e103]: No shared PINs. No borrowed phones.
+              - listitem [ref=f51e106]: No location history. One read, at check-in.
+              - listitem [ref=f51e109]: Every entry has a supervisor behind it.
+        - generic [ref=f51e112]:
+          - generic [ref=f51e113]:
+            - generic [ref=f51e114]: Chain of custody
+            - generic [ref=f51e115]: CHECK-IN · 07:58
+          - list [ref=f51e116]:
+            - listitem [ref=f51e118]:
+              - generic [ref=f51e119]: "01"
+              - generic [ref=f51e120]:
+                - generic [ref=f51e121]:
+                  - generic [ref=f51e122]: Issue
+                  - generic [ref=f51e123]: J. Ruiz issues a ManagerKey
+                - generic [ref=f51e124]: 07:57:06
+            - listitem [ref=f51e125]:
+              - generic [ref=f51e126]: "02"
+              - generic [ref=f51e127]:
+                - generic [ref=f51e128]:
+                  - generic [ref=f51e129]: Enter
+                  - generic [ref=f51e130]: Amara enters 4829 06
+                - generic [ref=f51e131]: 07:58:02
+            - listitem [ref=f51e132]:
+              - generic [ref=f51e133]: "03"
+              - generic [ref=f51e134]:
+                - generic [ref=f51e135]:
+                  - generic [ref=f51e136]: Verify
+                  - generic [ref=f51e137]: Geofence check · inside 42 m
+                - generic [ref=f51e138]: 07:58:03
+            - listitem [ref=f51e139]:
+              - generic [ref=f51e140]: "04"
+              - generic [ref=f51e141]:
+                - generic [ref=f51e142]:
+                  - generic [ref=f51e143]: Record
+                  - generic [ref=f51e144]: Signed event written
+                - generic [ref=f51e145]: 07:58:03
+          - generic [ref=f51e146]:
+            - generic [ref=f51e147]: Signed event · immutable
+            - generic [ref=f51e150]: EVT-9F2A
+      - generic [ref=f51e152]:
+        - generic [ref=f51e154]:
+          - generic [ref=f51e155]:
+            - generic [ref=f51e156]: ManagerKey · live
+            - generic [ref=f51e157]: Unused
+          - generic [ref=f51e161]:
+            - generic [ref=f51e162]:
+              - generic [ref=f51e163]:
+                - generic [ref=f51e164]: One-time code
+                - generic [ref=f51e165]: 4829 06
+              - generic [ref=f51e166]:
+                - generic [ref=f51e167]: Expires in
+                - generic [ref=f51e168]: 00:54
+            - generic [ref=f51e171]:
+              - generic [ref=f51e172]: Issued to Amara O. · EMP-1042
+              - generic [ref=f51e173]: 07:57:06
+          - generic [ref=f51e174]:
+            - generic [ref=f51e175]:
+              - generic [ref=f51e176]: Scope
+              - generic [ref=f51e177]: 1 shift
+            - generic [ref=f51e178]:
+              - generic [ref=f51e179]: Uses
+              - generic [ref=f51e180]: 1 of 1
+            - generic [ref=f51e181]:
+              - generic [ref=f51e182]: Site
+              - generic [ref=f51e183]: Downtown
+          - generic [ref=f51e184]:
+            - generic [ref=f51e185]: Signed by J. Ruiz, supervisor
+            - button "Revoke" [ref=f51e186]
+        - generic [ref=f51e187]:
+          - generic [ref=f51e188]:
+            - generic [ref=f51e189]: ManagerKey
+            - heading "One PIN. One shift. One supervisor." [level=2] [ref=f51e192]
+            - paragraph [ref=f51e194]: A supervisor issues a six-digit ManagerKey that expires in 60 seconds. It works once, for one employee, at one site. Every check-in carries the issuer's name, so there is always a person behind the code.
+          - generic [ref=f51e195]:
+            - generic [ref=f51e196]:
+              - term [ref=f51e197]: Single use
+              - definition [ref=f51e198]: The code dies after the first successful check-in.
+            - generic [ref=f51e199]:
+              - term [ref=f51e200]: Time-boxed
+              - definition [ref=f51e201]: 60 seconds from issue. No codes sitting in a group chat.
+            - generic [ref=f51e202]:
+              - term [ref=f51e203]: Signed
+              - definition [ref=f51e204]: The issuer is written to the attendance record.
+      - generic [ref=f51e207]:
+        - generic [ref=f51e208]:
+          - generic [ref=f51e209]: Geofence
+          - heading "Check in where the work is." [level=2] [ref=f51e212]
+          - generic [ref=f51e213]:
+            - paragraph [ref=f51e214]: Every site has a geofence. CrewOS reads the phone's location at the moment of check-in — not before, not after. If you're outside the boundary, the shift doesn't start.
+            - paragraph [ref=f51e219]: No background tracking. Location is read once, attached to the check-in event, and never streamed.
+        - generic [ref=f51e220]:
+          - generic [ref=f51e221]:
+            - generic [ref=f51e222]:
+              - generic: Downtown site
+              - generic: Inside · 42 m
+            - generic [ref=f51e228]:
+              - generic [ref=f51e229]: Shift starts
+              - generic [ref=f51e230]: 07:58:03
+          - generic [ref=f51e231]:
+            - generic [ref=f51e232]:
+              - generic: Downtown site
+              - generic: Outside · 310 m
+            - generic [ref=f51e239]:
+              - generic [ref=f51e240]: Blocked
+              - generic [ref=f51e241]: no event
+      - generic [ref=f51e243]:
+        - generic [ref=f51e244]:
+          - generic [ref=f51e245]: Crew Copilot
+          - heading "A shift brief, not a chatbot." [level=2] [ref=f51e248]
+          - generic [ref=f51e249]:
+            - paragraph [ref=f51e250]: "Crew Copilot reads the roster, attendance and open tasks you're already allowed to see, then writes a short brief for the manager: who's late, who's covering, what's unresolved. Every line cites the record it came from."
+            - list [ref=f51e251]:
+              - listitem [ref=f51e252]: Grounded in authorized data only
+              - listitem [ref=f51e256]: Every claim links to its source
+              - listitem [ref=f51e260]: No cross-tenant access
+        - generic [ref=f51e264]:
+          - generic [ref=f51e265]:
+            - generic [ref=f51e266]: Shift brief
+            - generic [ref=f51e270]: MON 02 DEC · 07:45
+          - generic [ref=f51e271]:
+            - generic [ref=f51e272]:
+              - generic [ref=f51e273]: "01"
+              - generic [ref=f51e274]:
+                - paragraph [ref=f51e275]: 2 of 14 crew have not checked in — Priya S. and Marco T. Shift starts 08:00.
+                - generic [ref=f51e276]: ATTENDANCE
+            - generic [ref=f51e278]:
+              - generic [ref=f51e279]: "02"
+              - generic [ref=f51e280]:
+                - paragraph [ref=f51e281]: 3 leave requests are waiting. The oldest has been open for 2 days.
+                - generic [ref=f51e282]: LEAVE
+            - generic [ref=f51e284]:
+              - generic [ref=f51e285]: "03"
+              - generic [ref=f51e286]:
+                - paragraph [ref=f51e287]: Downtown coverage is 96%. One float is available for the lunch rush.
+                - generic [ref=f51e288]: ROSTER
+          - generic [ref=f51e290]:
+            - generic [ref=f51e291]: Grounded in authorized records
+            - generic [ref=f51e294]: Sources
+      - generic [ref=f51e299]:
+        - generic [ref=f51e301]:
+          - generic [ref=f51e302]: Three surfaces
+          - heading "One source of truth, three points of view." [level=2] [ref=f51e305]
+        - generic [ref=f51e306]:
+          - link "Employee Next shift On site Downtown · 08:00–16:00 Check in, see the schedule, message the crew, request leave. Open surface" [ref=f51e307] [cursor=pointer]:
+            - /url: /app
+            - generic [ref=f51e308]: Employee
+            - generic [ref=f51e320]:
+              - generic [ref=f51e321]:
+                - generic [ref=f51e322]: Next shift
+                - generic [ref=f51e323]: On site
+              - generic [ref=f51e324]: Downtown · 08:00–16:00
+            - paragraph [ref=f51e332]: Check in, see the schedule, message the crew, request leave.
+            - generic [ref=f51e333]: Open surface
+          - link "Manager Amara O. On shift Priya S. Late Marco T. Not in Issue ManagerKeys, approve leave, watch coverage, read the brief. Open surface" [ref=f51e336] [cursor=pointer]:
+            - /url: /manager
+            - generic [ref=f51e337]: Manager
+            - generic [ref=f51e347]:
+              - generic [ref=f51e348]:
+                - generic [ref=f51e349]: Amara O.
+                - generic [ref=f51e350]: On shift
+              - generic [ref=f51e353]:
+                - generic [ref=f51e354]: Priya S.
+                - generic [ref=f51e355]: Late
+              - generic [ref=f51e358]:
+                - generic [ref=f51e359]: Marco T.
+                - generic [ref=f51e360]: Not in
+            - paragraph [ref=f51e363]: Issue ManagerKeys, approve leave, watch coverage, read the brief.
+            - generic [ref=f51e364]: Open surface
+          - link "Admin Downtown 14 crew · 2 sites Riverside 9 crew · 1 site Harbour (new) 0 crew · draft People, sites, policies and an audit trail you can read. Open surface" [ref=f51e367] [cursor=pointer]:
+            - /url: /admin
+            - generic [ref=f51e368]: Admin
+            - generic [ref=f51e379]:
+              - generic [ref=f51e380]:
+                - generic [ref=f51e381]: Downtown
+                - generic [ref=f51e382]: 14 crew · 2 sites
+              - generic [ref=f51e383]:
+                - generic [ref=f51e384]: Riverside
+                - generic [ref=f51e385]: 9 crew · 1 site
+              - generic [ref=f51e386]:
+                - generic [ref=f51e387]: Harbour (new)
+                - generic [ref=f51e388]: 0 crew · draft
+            - paragraph [ref=f51e389]: People, sites, policies and an audit trail you can read.
+            - generic [ref=f51e390]: Open surface
+      - generic [ref=f51e394]:
+        - generic [ref=f51e395]:
+          - generic [ref=f51e396]: Start small
+          - heading "Put your crew on the record." [level=2] [ref=f51e399]
+          - paragraph [ref=f51e400]: Start with one site and one shift. Import the roster when you're ready. Every check-in is signed, geofenced and exportable.
+        - generic [ref=f51e401]:
+          - link "Open the app" [ref=f51e402] [cursor=pointer]:
+            - /url: /app
+          - link "Read the build notes" [ref=f51e405] [cursor=pointer]:
+            - /url: https://github.com/glixzytechmain-create/crewos
+          - generic [ref=f51e409]: SLAY HACKS 2026 · CrewOS
+    - contentinfo [ref=f51e410]:
+      - generic [ref=f51e411]:
+        - generic [ref=f51e412]: CrewOS
+        - generic [ref=f51e421]:
+          - link "Problem" [ref=f51e422] [cursor=pointer]:
+            - /url: "#problem"
+          - link "ManagerKey" [ref=f51e423] [cursor=pointer]:
+            - /url: "#managerkey"
+          - link "Copilot" [ref=f51e424] [cursor=pointer]:
+            - /url: "#copilot"
+          - link "Employee" [ref=f51e425] [cursor=pointer]:
+            - /url: /app
+          - link "Manager" [ref=f51e426] [cursor=pointer]:
+            - /url: /manager
+          - link "Admin" [ref=f51e427] [cursor=pointer]:
+            - /url: /admin
+        - generic [ref=f51e428]: Built for SLAY HACKS 2026
+  - region "Notifications alt+T"

@@ -1,0 +1,130 @@
+- generic [ref=f6e2]:
+  - generic [ref=f6e3]:
+    - complementary [ref=f6e4]:
+      - link "CrewOS home" [ref=f6e6] [cursor=pointer]:
+        - /url: /
+        - generic [ref=f6e7]: CrewOS
+      - generic [ref=f6e15]:
+        - generic [ref=f6e16]: Employee surface
+        - generic [ref=f6e17]:
+          - link "Emp" [ref=f6e18] [cursor=pointer]:
+            - /url: /app
+          - link "Man" [ref=f6e19] [cursor=pointer]:
+            - /url: /manager
+          - link "Adm" [ref=f6e20] [cursor=pointer]:
+            - /url: /admin
+      - navigation "Employee navigation" [ref=f6e21]:
+        - link "Home" [ref=f6e22] [cursor=pointer]:
+          - /url: /app/home
+        - link "Attendance" [ref=f6e28] [cursor=pointer]:
+          - /url: /app/attendance
+        - link "Schedule" [ref=f6e40] [cursor=pointer]:
+          - /url: /app/schedule
+        - link "Chat" [ref=f6e45] [cursor=pointer]:
+          - /url: /app/chat
+        - link "Leave" [ref=f6e50] [cursor=pointer]:
+          - /url: /app/leave
+        - link "Tasks" [ref=f6e55] [cursor=pointer]:
+          - /url: /app/tasks
+        - link "Workstation" [ref=f6e61] [cursor=pointer]:
+          - /url: /app/hub
+        - link "Profile" [ref=f6e69] [cursor=pointer]:
+          - /url: /app/profile
+      - generic [ref=f6e76]:
+        - generic [ref=f6e77]: AO
+        - generic [ref=f6e78]:
+          - generic [ref=f6e79]: Amara Okafor
+          - generic [ref=f6e80]: EMP-1042
+    - main [ref=f6e82]:
+      - generic [ref=f6e84]:
+        - generic [ref=f6e85]:
+          - generic [ref=f6e86]:
+            - generic [ref=f6e87]: Attendance
+            - heading "Check in" [level=1] [ref=f6e90]
+            - generic [ref=f6e91]: Mon 02 Dec · Downtown site · 08:00–16:00
+          - generic [ref=f6e92]: Gate open
+        - generic [ref=f6e97]:
+          - generic [ref=f6e98]:
+            - generic [ref=f6e99]:
+              - generic [ref=f6e100]:
+                - generic [ref=f6e101]: "01"
+                - generic [ref=f6e102]: ManagerKey
+              - generic [ref=f6e103]:
+                - generic [ref=f6e104]: "02"
+                - generic [ref=f6e105]: Location
+              - generic [ref=f6e106]:
+                - generic [ref=f6e107]: "03"
+                - generic [ref=f6e108]: Confirm
+            - generic [ref=f6e109]:
+              - generic [ref=f6e110]:
+                - generic [ref=f6e111]:
+                  - generic [ref=f6e112]: AO
+                  - generic [ref=f6e113]:
+                    - generic [ref=f6e114]: Amara Okafor
+                    - generic [ref=f6e115]: EMP-1042 · Line cook
+                - generic [ref=f6e116]:
+                  - generic [ref=f6e117]: Shift
+                  - generic [ref=f6e118]: 08:00–16:00
+              - generic [ref=f6e119]:
+                - generic [ref=f6e120]:
+                  - generic [ref=f6e121]: Enter ManagerKey
+                  - generic [ref=f6e122]: demo 4829 06
+                - group "ManagerKey PIN" [ref=f6e123]:
+                  - generic [ref=f6e124]: "|"
+                - generic [ref=f6e131]:
+                  - button "1" [ref=f6e132]
+                  - button "2" [ref=f6e133]
+                  - button "3" [ref=f6e134]
+                  - button "4" [ref=f6e135]
+                  - button "5" [ref=f6e136]
+                  - button "6" [ref=f6e137]
+                  - button "7" [ref=f6e138]
+                  - button "8" [ref=f6e139]
+                  - button "9" [ref=f6e140]
+                  - button "Clear" [ref=f6e141]
+                  - button "0" [ref=f6e142]
+                  - button "Delete digit" [ref=f6e143]
+                - button "Verify location" [disabled] [ref=f6e148]
+                - paragraph [ref=f6e151]: Single use · 60-second window
+          - generic [ref=f6e155]:
+            - generic [ref=f6e156]:
+              - generic [ref=f6e157]: Shift
+              - generic [ref=f6e159]:
+                - generic [ref=f6e160]:
+                  - generic [ref=f6e161]: Site
+                  - generic [ref=f6e162]: Downtown
+                - generic [ref=f6e163]:
+                  - generic [ref=f6e164]: Role
+                  - generic [ref=f6e165]: Line cook
+                - generic [ref=f6e166]:
+                  - generic [ref=f6e167]: Shift
+                  - generic [ref=f6e168]: 08:00–16:00
+                - generic [ref=f6e169]:
+                  - generic [ref=f6e170]: Break
+                  - generic [ref=f6e171]: 30 min · 12:00
+                - generic [ref=f6e172]:
+                  - generic [ref=f6e173]: Supervisor
+                  - generic [ref=f6e174]: J. Ruiz
+            - generic [ref=f6e175]:
+              - generic [ref=f6e176]: Audit trail
+              - list [ref=f6e179]:
+                - listitem [ref=f6e180]:
+                  - generic [ref=f6e182]:
+                    - generic [ref=f6e183]: 07:57:06
+                    - generic [ref=f6e184]: ManagerKey issued by J. Ruiz
+                - listitem [ref=f6e185]:
+                  - generic [ref=f6e187]:
+                    - generic [ref=f6e188]: 07:58:02
+                    - generic [ref=f6e189]: PIN entered (single use)
+                - listitem [ref=f6e190]:
+                  - generic [ref=f6e192]:
+                    - generic [ref=f6e193]: 07:58:03
+                    - generic [ref=f6e194]: Geofence verified · 42 m
+                - listitem [ref=f6e195]:
+                  - generic [ref=f6e197]:
+                    - generic [ref=f6e198]: 07:58:03
+                    - generic [ref=f6e199]: Check-in event signed
+            - generic [ref=f6e200]:
+              - generic [ref=f6e201]: Privacy
+              - paragraph [ref=f6e206]: Location is read once, at check-in. CrewOS does not track movement before or after the shift.
+  - region "Notifications alt+T"
