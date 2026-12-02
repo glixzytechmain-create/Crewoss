@@ -1,130 +1,500 @@
-import { useState } from 'react'
-import type { FormEvent } from 'react'
-import { Send } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { addDoc, collection, onSnapshot, query, serverTimestamp, where } from 'firebase/firestore'
+import { Hash, Lock, Pin, Plus, Send, Settings2, Trash2 } from 'lucide-react'
 import { PageHeader } from '@/components/ui/PageHeader'
-import { StatusDot } from '@/components/ui/StatusDot'
-import { MESSAGES, type Message } from '@/lib/data'
+import { StatusDot, Tag } from '@/components/ui/StatusDot'
+import { useCrewOS } from '@/context/CrewOSContext'
+import { auth, db } from '@/lib/firebase'
+import type { Channel, ChannelMessage } from '@/types/crewos'
 import { cn } from '@/lib/utils'
 
-const CHANNELS = [
-  { name: 'Crew', unread: 3, active: true },
-  { name: 'Downtown', unread: 0 },
-  { name: 'Riverside', unread: 1 },
-  { name: 'Announcements', unread: 0 },
-]
+function formatMessageTime(createdAt: unknown): string {
+  if (!createdAt) return 'Now'
+  const maybeTs = createdAt as { toDate?: () => Date; seconds?: number }
+  let d: Date | null = null
+  if (typeof maybeTs?.toDate === 'function') {
+    d = maybeTs.toDate()
+  } else if (typeof maybeTs?.seconds === 'number') {
+    d = new Date(maybeTs.seconds * 1000)
+  } else if (typeof createdAt === 'string') {
+    d = new Date(createdAt)
+  }
+  if (!d || Number.isNaN(d.getTime())) return 'Now'
+  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+}
 
-export default function CrewChat() {
-  const [messages, setMessages] = useState<Message[]>(MESSAGES)
-  const [input, setInput] = useState('')
+function getTimestampMillis(createdAt: unknown): number {
+  if (!createdAt) return Date.now()
+  const maybeTs = createdAt as { toMillis?: () => number; seconds?: number }
+  if (typeof maybeTs?.toMillis === 'function') return maybeTs.toMillis()
+  if (typeof maybeTs?.seconds === 'number') return maybeTs.seconds * 1000
+  if (typeof createdAt === 'string') return new Date(createdAt).getTime() || 0
+  return 0
+}
 
-  function send(e: FormEvent) {
+function getInitials(name: string): string {
+  return (
+    name
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((p) => p[0]?.toUpperCase() ?? '')
+      .join('') || 'CR'
+  )
+}
+
+type PostPreset = 'everyone' | 'mods_only' | 'admins_only'
+
+function getPostPreset(postRoles: string[]): PostPreset {
+  if (postRoles.includes('employee')) return 'everyone'
+  if (postRoles.includes('manager')) return 'mods_only'
+  return 'admins_only'
+}
+
+const PRESET_ROLES: Record<PostPreset, string[]> = {
+  everyone: ['owner', 'admin', 'manager', 'employee'],
+  mods_only: ['owner', 'admin', 'manager'],
+  admins_only: ['owner', 'admin'],
+}
+
+export default function EmployeeChat() {
+  const {
+    org,
+    actingMember,
+    isAdmin,
+    channels,
+    departments,
+    workspaces,
+    canModerateChannel,
+    createChannel,
+    updateChannelSettings,
+    togglePinMessage,
+    moderateDeleteMessage,
+    ensureSmartFunnelChannels,
+  } = useCrewOS()
+
+  const visibleChannels = useMemo(() => {
+    if (!actingMember) return []
+    return channels.filter((ch) => {
+      if (isAdmin) return true
+      if (ch.kind === 'announcement') return true
+      if (ch.kind === 'workspace') {
+        return !ch.workspaceId || actingMember.workspaceIds.includes(ch.workspaceId)
+      }
+      if (ch.kind === 'department') {
+        const inDept = !!ch.scopeId && actingMember.departmentIds.includes(ch.scopeId)
+        const isDeptMod =
+          actingMember.chatModerationScope === 'entire_workspace' ||
+          (actingMember.chatModerationScope === 'department_hierarchy' &&
+            !!ch.scopeId &&
+            actingMember.departmentIds.includes(ch.scopeId)) ||
+          (actingMember.chatModerationScope === 'custom_departments' &&
+            !!ch.scopeId &&
+            (actingMember.chatModerationDepartmentIds ?? []).includes(ch.scopeId))
+        return inDept || isDeptMod
+      }
+      return ch.memberIds.includes(actingMember.id)
+    })
+  }, [actingMember, channels, isAdmin])
+
+  const [activeId, setActiveId] = useState<string>('')
+  const activeChannel: Channel | undefined = useMemo(
+    () => visibleChannels.find((c) => c.id === activeId) ?? visibleChannels[0],
+    [visibleChannels, activeId],
+  )
+
+  const [messages, setMessages] = useState<ChannelMessage[]>([])
+  const [draft, setDraft] = useState('')
+  const [sending, setSending] = useState(false)
+  const [showSettings, setShowSettings] = useState(false)
+  const [showNewChannel, setShowNewChannel] = useState(false)
+  const [newName, setNewName] = useState('')
+  const [newKind, setNewKind] = useState<'workspace' | 'department' | 'announcement'>('workspace')
+  const [newScopeId, setNewScopeId] = useState('')
+  const [newWorkspaceId, setNewWorkspaceId] = useState('')
+  const bottomRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!org?.id || !activeChannel?.id) {
+      setMessages([])
+      return
+    }
+    const q = query(
+      collection(db, 'orgs', org.id, 'channels', activeChannel.id, 'messages'),
+      where('orgId', '==', org.id),
+      where('channelId', '==', activeChannel.id),
+    )
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        const rows = snap.docs
+          .map((d) => ({ id: d.id, ...(d.data() as Omit<ChannelMessage, 'id'>) }))
+          .filter((m) => !m.deleted)
+          .sort((a, b) => getTimestampMillis(a.createdAt) - getTimestampMillis(b.createdAt))
+        setMessages(rows)
+      },
+      (err) => {
+        if (!auth.currentUser) return
+        console.warn('Chat snapshot warning:', err.message)
+      },
+    )
+    return () => unsub()
+  }, [org?.id, activeChannel?.id])
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
+  }, [messages.length, activeChannel?.id])
+
+  if (!actingMember || !org) return null
+
+  const canModActive = activeChannel ? canModerateChannel(activeChannel) : false
+  const canPostActive = activeChannel
+    ? canModActive || activeChannel.postRoles.includes(actingMember.role)
+    : false
+  const pinnedMessages = messages.filter((m) => m.pinned)
+
+  const handleSend = async (e: React.FormEvent) => {
     e.preventDefault()
-    const text = input.trim()
-    if (!text) return
-    setMessages((m) => [
-      ...m,
-      { from: 'Amara Okafor', initials: 'AO', time: 'now', text, mine: true },
-    ])
-    setInput('')
+    if (!activeChannel || !draft.trim() || !canPostActive || sending) return
+    setSending(true)
+    try {
+      await addDoc(collection(db, 'orgs', org.id, 'channels', activeChannel.id, 'messages'), {
+        orgId: org.id,
+        channelId: activeChannel.id,
+        authorMemberId: actingMember.id,
+        authorName: actingMember.displayName,
+        authorRole: actingMember.role,
+        body: draft.trim(),
+        pinned: false,
+        deleted: false,
+        createdAt: serverTimestamp(),
+      })
+      setDraft('')
+    } finally {
+      setSending(false)
+    }
+  }
+
+  const handleCreateChannel = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!newName.trim()) return
+    await createChannel({
+      name: newName.trim().toLowerCase().replace(/\s+/g, '-'),
+      kind: newKind,
+      description: `${newKind} channel`,
+      scopeId: newKind === 'department' ? newScopeId || departments[0]?.id : undefined,
+      workspaceId: newKind === 'workspace' ? newWorkspaceId || workspaces[0]?.id : undefined,
+    })
+    setNewName('')
+    setShowNewChannel(false)
   }
 
   return (
     <div className="space-y-5">
       <PageHeader
-        eyebrow="Chat"
-        title="Crew chat"
-        meta="Downtown · 6 members"
+        eyebrow="Smart Funnel Comms"
+        title="Team Chat"
+        meta={`${visibleChannels.length} channel${visibleChannels.length === 1 ? '' : 's'} · Workspace & Department rooms`}
         actions={
-          <span className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.1em] text-green">
-            <StatusDot tone="green" pulse /> Live
-          </span>
+          <div className="flex items-center gap-2">
+            {(isAdmin || actingMember.role === 'manager') && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => void ensureSmartFunnelChannels()}
+                  className="min-h-[36px] border border-rule-2 bg-white px-3 font-mono text-[10px] uppercase tracking-[0.08em] text-ink hover:border-ink"
+                >
+                  Sync rooms
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowNewChannel((v) => !v)}
+                  className="inline-flex min-h-[36px] items-center gap-1.5 bg-ink px-3 font-mono text-[10px] uppercase tracking-[0.08em] text-paper hover:bg-orange"
+                >
+                  <Plus className="size-3.5" /> Channel
+                </button>
+              </>
+            )}
+          </div>
         }
       />
 
-      <div className="grid gap-4 lg:grid-cols-[220px_1fr]">
-        <aside className="hidden border border-rule bg-white lg:block">
-          <div className="border-b border-rule px-3 py-2.5">
-            <span className="mono-label !text-ink">Channels</span>
-          </div>
-          <nav className="p-2">
-            {CHANNELS.map((c) => (
-              <button
-                key={c.name}
-                type="button"
-                className={cn(
-                  'flex w-full items-center justify-between border-l-2 px-3 py-2 text-left text-[13px] transition-colors',
-                  c.active
-                    ? 'border-orange bg-paper-2 text-ink'
-                    : 'border-transparent text-muted hover:bg-paper hover:text-ink',
-                )}
-              >
-                <span>{c.name}</span>
-                {c.unread > 0 && (
-                  <span className="flex size-4 items-center justify-center bg-orange font-mono text-[9px] text-white">
-                    {c.unread}
-                  </span>
-                )}
-              </button>
-            ))}
-          </nav>
-          <div className="border-t border-rule p-3">
-            <div className="mono-label !text-[9px]">Pinned</div>
-            <p className="mt-1.5 text-[11px] leading-relaxed text-muted">
-              ManagerKey goes out 3 minutes before each shift. Be at the door.
-            </p>
-          </div>
-        </aside>
-
-        <div className="docket flex min-h-[520px] flex-col overflow-hidden">
-          <div className="flex items-center justify-between border-b border-rule px-4 py-2.5">
-            <div>
-              <div className="font-display text-sm font-bold"># Downtown</div>
-              <div className="font-mono text-[9px] uppercase tracking-[0.1em] text-muted">
-                6 members · 3 online
-              </div>
-            </div>
-            <span className="font-mono text-[9px] uppercase tracking-[0.1em] text-muted">Mon 02 Dec</span>
-          </div>
-
-          <div className="flex-1 space-y-4 overflow-y-auto p-4">
-            {messages.map((m, i) => (
-              <div key={i} className={cn('flex gap-2.5', m.mine && 'flex-row-reverse')}>
-                <div className="flex size-7 shrink-0 items-center justify-center bg-paper-2 font-mono text-[8px] text-ink">
-                  {m.initials}
-                </div>
-                <div className={cn('max-w-[80%]', m.mine && 'text-right')}>
-                  <div className={cn('flex items-baseline gap-2', m.mine && 'flex-row-reverse')}>
-                    <span className="text-[11px] font-medium text-ink">{m.from}</span>
-                    <span className="font-mono text-[9px] text-muted">{m.time}</span>
-                  </div>
-                  <div
-                    className={cn(
-                      'mt-1 inline-block border px-3 py-2 text-left text-[13px] leading-relaxed',
-                      m.mine ? 'border-ink bg-ink text-paper' : 'border-rule bg-paper text-ink-2',
-                    )}
-                  >
-                    {m.text}
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-
-          <form onSubmit={send} className="flex items-center gap-2 border-t border-rule bg-paper-2 p-3">
+      {showNewChannel && (
+        <form onSubmit={(e) => void handleCreateChannel(e)} className="border border-rule bg-white p-4">
+          <div className="grid gap-3 sm:grid-cols-4">
             <input
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              placeholder="Message # Downtown…"
-              className="h-10 flex-1 border border-rule bg-white px-3 text-[13px] outline-none focus:border-ink"
+              type="text"
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              placeholder="channel-name"
+              className="min-h-[40px] border border-rule bg-paper px-3 text-[13px] text-ink"
             />
+            <select
+              value={newKind}
+              onChange={(e) => setNewKind(e.target.value as 'workspace' | 'department' | 'announcement')}
+              className="min-h-[40px] border border-rule bg-paper px-3 text-[13px] text-ink"
+            >
+              <option value="workspace">Workspace Room</option>
+              <option value="department">Department Room</option>
+              <option value="announcement">Announcement</option>
+            </select>
+            {newKind === 'department' && (
+              <select
+                value={newScopeId || departments[0]?.id || ''}
+                onChange={(e) => setNewScopeId(e.target.value)}
+                className="min-h-[40px] border border-rule bg-paper px-3 text-[13px] text-ink"
+              >
+                {departments.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                  </option>
+                ))}
+              </select>
+            )}
+            {newKind === 'workspace' && (
+              <select
+                value={newWorkspaceId || workspaces[0]?.id || ''}
+                onChange={(e) => setNewWorkspaceId(e.target.value)}
+                className="min-h-[40px] border border-rule bg-paper px-3 text-[13px] text-ink"
+              >
+                {workspaces.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.name}
+                  </option>
+                ))}
+              </select>
+            )}
             <button
               type="submit"
-              aria-label="Send message"
-              className="flex size-10 items-center justify-center bg-ink text-paper transition-colors hover:bg-orange active:translate-y-px"
+              className="min-h-[40px] bg-ink px-4 font-mono text-[10px] uppercase tracking-[0.1em] text-paper hover:bg-orange"
             >
-              <Send className="size-4" />
+              Create room
             </button>
-          </form>
+          </div>
+        </form>
+      )}
+
+      {/* Mobile channel selector */}
+      <div className="lg:hidden">
+        <select
+          aria-label="Select channel"
+          value={activeChannel?.id ?? ''}
+          onChange={(e) => setActiveId(e.target.value)}
+          className="w-full min-h-[44px] border border-rule bg-white px-3 text-[14px] text-ink"
+        >
+          {visibleChannels.map((c) => (
+            <option key={c.id} value={c.id}>
+              #{c.name} ({c.kind})
+            </option>
+          ))}
+        </select>
+      </div>
+
+      <div className="grid gap-5 lg:grid-cols-[240px_1fr]">
+        <aside className="hidden border border-rule bg-white lg:block">
+          <div className="border-b border-rule px-4 py-3">
+            <span className="mono-label">Channels</span>
+          </div>
+          {visibleChannels.length === 0 ? (
+            <p className="p-4 text-[12px] text-muted">No channels available yet.</p>
+          ) : (
+            <ul className="divide-y divide-rule">
+              {visibleChannels.map((c) => {
+                const selected = c.id === activeChannel?.id
+                return (
+                  <li key={c.id}>
+                    <button
+                      type="button"
+                      onClick={() => setActiveId(c.id)}
+                      className={cn(
+                        'flex w-full items-center justify-between px-4 py-3 text-left transition-colors',
+                        selected ? 'bg-ink text-paper' : 'hover:bg-paper-2',
+                      )}
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 text-[13px] font-medium">
+                          <Hash className={cn('size-3.5 shrink-0', selected ? 'text-orange' : 'text-muted')} />
+                          <span className="truncate">{c.name}</span>
+                        </div>
+                        <div
+                          className={cn(
+                            'mt-0.5 font-mono text-[9px] uppercase tracking-[0.1em]',
+                            selected ? 'text-paper/70' : 'text-muted',
+                          )}
+                        >
+                          {c.kind}
+                        </div>
+                      </div>
+                      {!c.postRoles.includes('employee') && (
+                        <Lock className={cn('size-3 shrink-0', selected ? 'text-orange' : 'text-muted')} />
+                      )}
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+        </aside>
+
+        <div className="docket flex min-h-[500px] flex-col">
+          {activeChannel ? (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-rule bg-paper-2 px-4 py-3">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="font-display text-base font-bold text-ink">#{activeChannel.name}</span>
+                    <Tag tone={activeChannel.kind === 'department' ? 'orange' : 'muted'}>
+                      {activeChannel.kind}
+                    </Tag>
+                  </div>
+                  {activeChannel.description && (
+                    <p className="text-[12px] text-muted">{activeChannel.description}</p>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <Tag tone="green">
+                    <StatusDot tone="green" pulse /> Live
+                  </Tag>
+                  {canModActive && (
+                    <button
+                      type="button"
+                      onClick={() => setShowSettings((v) => !v)}
+                      className="inline-flex min-h-[34px] items-center gap-1.5 border border-rule-2 bg-white px-2.5 font-mono text-[10px] uppercase tracking-[0.08em] text-ink hover:border-ink"
+                    >
+                      <Settings2 className="size-3.5" /> Permissions
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {showSettings && canModActive && (
+                <div className="border-b border-rule bg-paper px-4 py-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-muted">
+                      Who can post in #{activeChannel.name}
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {(
+                        [
+                          ['everyone', 'Everyone'],
+                          ['mods_only', 'Admins & Mods'],
+                          ['admins_only', 'Admins Only'],
+                        ] as const
+                      ).map(([preset, label]) => {
+                        const activePreset = getPostPreset(activeChannel.postRoles) === preset
+                        return (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() =>
+                              void updateChannelSettings(activeChannel.id, { postRoles: PRESET_ROLES[preset] })
+                            }
+                            className={cn(
+                              'px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.08em] border',
+                              activePreset
+                                ? 'border-ink bg-ink text-paper'
+                                : 'border-rule bg-white text-muted hover:text-ink',
+                            )}
+                          >
+                            {label}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {pinnedMessages.length > 0 && (
+                <div className="border-b border-orange/25 bg-orange/5 px-4 py-2 text-[12px] text-ink-2">
+                  <span className="inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.08em] text-orange">
+                    <Pin className="size-3" /> Pinned:
+                  </span>{' '}
+                  {pinnedMessages[pinnedMessages.length - 1].body}
+                </div>
+              )}
+
+              <div className="flex-1 space-y-3 overflow-y-auto p-4 max-h-[420px]">
+                {messages.length === 0 ? (
+                  <p className="py-12 text-center text-[13px] text-muted">
+                    No messages in #{activeChannel.name} yet. Start the thread below.
+                  </p>
+                ) : (
+                  messages.map((m) => (
+                    <div key={m.id} className="group flex items-start gap-3">
+                      <div className="flex size-8 shrink-0 items-center justify-center bg-ink font-mono text-[10px] text-paper">
+                        {getInitials(m.authorName)}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-baseline gap-2">
+                          <span className="text-[13px] font-semibold text-ink">{m.authorName}</span>
+                          {m.authorRole && (
+                            <span className="font-mono text-[9px] uppercase tracking-[0.1em] text-muted">
+                              {m.authorRole}
+                            </span>
+                          )}
+                          <span className="font-mono text-[10px] text-muted">{formatMessageTime(m.createdAt)}</span>
+                          {m.pinned && <Tag tone="orange">Pinned</Tag>}
+                        </div>
+                        <p className="mt-0.5 text-[13px] leading-relaxed text-ink-2">{m.body}</p>
+                      </div>
+
+                      {canModActive && (
+                        <div className="flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+                          <button
+                            type="button"
+                            title={m.pinned ? 'Unpin' : 'Pin message'}
+                            onClick={() => void togglePinMessage(activeChannel.id, m.id, !m.pinned)}
+                            className="p-1 text-muted hover:text-orange"
+                          >
+                            <Pin className="size-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            title="Remove message"
+                            onClick={() => void moderateDeleteMessage(activeChannel.id, m.id)}
+                            className="p-1 text-muted hover:text-red"
+                          >
+                            <Trash2 className="size-3.5" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))
+                )}
+                <div ref={bottomRef} />
+              </div>
+
+              {canPostActive ? (
+                <form onSubmit={(e) => void handleSend(e)} className="flex gap-2 border-t border-rule bg-paper-2 p-3">
+                  <input
+                    type="text"
+                    value={draft}
+                    onChange={(e) => setDraft(e.target.value)}
+                    placeholder={`Message #${activeChannel.name}…`}
+                    className="min-h-[42px] flex-1 border border-rule bg-white px-3 text-[13px] text-ink"
+                  />
+                  <button
+                    type="submit"
+                    disabled={sending || !draft.trim()}
+                    className="inline-flex min-h-[42px] items-center gap-1.5 bg-ink px-4 font-mono text-[10px] uppercase tracking-[0.1em] text-paper hover:bg-orange disabled:opacity-50"
+                  >
+                    <Send className="size-3.5" /> Send
+                  </button>
+                </form>
+              ) : (
+                <div className="flex items-center gap-2 border-t border-rule bg-paper-2 px-4 py-3 text-[12px] text-muted">
+                  <Lock className="size-3.5 text-orange" /> Only admins or channel moderators can post in #
+                  {activeChannel.name}.
+                </div>
+              )}
+            </>
+          ) : (
+            <div className="flex flex-1 items-center justify-center p-8 text-[13px] text-muted">
+              Select a channel to view messages.
+            </div>
+          )}
         </div>
       </div>
     </div>

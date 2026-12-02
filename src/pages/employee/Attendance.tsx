@@ -1,37 +1,129 @@
-import { useEffect, useState } from 'react'
-import { Link, useSearchParams } from 'react-router'
-import { ArrowLeft, ArrowRight, Check, Delete, Lock, MapPin, ShieldCheck } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import { Link } from 'react-router'
+import {
+  AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  Coffee,
+  Delete,
+  Lock,
+  LogOut,
+  MapPin,
+  RefreshCw,
+  ShieldCheck,
+} from 'lucide-react'
 import { PageHeader, SectionCard } from '@/components/ui/PageHeader'
-import { Tag, StatusDot } from '@/components/ui/StatusDot'
+import { StatusDot, Tag } from '@/components/ui/StatusDot'
 import { PinCells } from '@/components/product/PinCells'
 import { GeofenceMap } from '@/components/product/GeofenceMap'
-import { DEMO } from '@/lib/data'
+import { useCrewOS } from '@/context/CrewOSContext'
+import { getAuthHeader } from '@/lib/firebase'
 import { cn } from '@/lib/utils'
 
-type Step = 'pin' | 'verify' | 'done'
+type Step = 'location' | 'pin' | 'done'
 
 const STEPS = [
-  { id: 'pin', n: '01', label: 'ManagerKey' },
-  { id: 'verify', n: '02', label: 'Location' },
+  { id: 'location', n: '01', label: 'Location' },
+  { id: 'pin', n: '02', label: 'ManagerKey' },
   { id: 'done', n: '03', label: 'Confirm' },
 ] as const
 
-const CORRECT_PIN = '482906'
+interface GeofenceResult {
+  inside: boolean
+  distanceMeters: number
+  matchedZoneId?: string
+  matchedZoneName?: string
+  attestationToken?: string
+  reason?: string
+}
+
+function getInitials(name: string): string {
+  return name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() ?? '')
+    .join('') || 'CR'
+}
+
+function formatClock(iso?: string): string {
+  if (!iso) return '—'
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return '—'
+  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+}
 
 export default function Attendance() {
-  const [searchParams] = useSearchParams()
-  const replay = searchParams.get('replay')
+  const {
+    org,
+    actingMember,
+    members,
+    workspaces,
+    shifts,
+    attendanceSessions,
+    attendanceEvents,
+    createAttendanceSession,
+    updateAttendanceSession,
+    recordAttendanceEvent,
+  } = useCrewOS()
 
+  const assignedWorkspaces = useMemo(() => {
+    if (!actingMember) return workspaces
+    const filtered = workspaces.filter((w) => actingMember.workspaceIds.includes(w.id))
+    return filtered.length > 0 ? filtered : workspaces
+  }, [actingMember, workspaces])
+
+  const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<string>('')
+  const activeWorkspace = useMemo(
+    () => assignedWorkspaces.find((w) => w.id === selectedWorkspaceId) ?? assignedWorkspaces[0],
+    [assignedWorkspaces, selectedWorkspaceId],
+  )
+
+  const activeSession = useMemo(() => {
+    if (!actingMember) return undefined
+    return attendanceSessions.find(
+      (s) => s.employeeId === actingMember.id && (s.status === 'checked_in' || s.status === 'on_break'),
+    )
+  }, [actingMember, attendanceSessions])
+
+  const today = new Date().toISOString().slice(0, 10)
+  const todayShift = useMemo(() => {
+    if (!actingMember) return undefined
+    return shifts.find(
+      (s) => s.assignedMemberId === actingMember.id && s.date === today && s.status !== 'cancelled',
+    )
+  }, [actingMember, shifts, today])
+
+  const primaryManager = useMemo(() => {
+    if (!actingMember) return undefined
+    return (
+      members.find((m) => m.id === actingMember.primaryManagerId) ??
+      members.find((m) => m.role === 'manager' || m.role === 'owner' || m.role === 'admin')
+    )
+  }, [actingMember, members])
+
+  const [step, setStep] = useState<Step>('location')
+  const [coords, setCoords] = useState<{ lat: number; lng: number; accuracy: number } | null>(null)
+  const [geoResult, setGeoResult] = useState<GeofenceResult | null>(null)
+  const [challengeId, setChallengeId] = useState<string | null>(null)
+  const [issuedExpiresAt, setIssuedExpiresAt] = useState<string | null>(null)
   const [pin, setPin] = useState('')
-  const [step, setStep] = useState<Step>(replay ? 'pin' : 'done')
-  const [checking, setChecking] = useState(false)
+  const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [attempts, setAttempts] = useState(0)
+  const [attemptsLeft, setAttemptsLeft] = useState(3)
   const [lockedLeft, setLockedLeft] = useState(0)
+  const [lastReceipt, setLastReceipt] = useState<{
+    eventId: string
+    site: string
+    issuer: string
+    distance: string
+    timestamp: string
+    intent: 'clock_in' | 'clock_out'
+  } | null>(null)
 
-  useEffect(() => {
-    if (replay) setStep('pin')
-  }, [replay])
+  const [correctionReason, setCorrectionReason] = useState('')
+  const [correctionSent, setCorrectionSent] = useState(false)
 
   useEffect(() => {
     if (lockedLeft <= 0) return
@@ -39,59 +131,332 @@ export default function Attendance() {
     return () => clearInterval(t)
   }, [lockedLeft])
 
+  const intent: 'clock_in' | 'clock_out' = activeSession ? 'clock_out' : 'clock_in'
   const stepIndex = STEPS.findIndex((s) => s.id === step)
 
+  const myAuditTrail = useMemo(() => {
+    if (!actingMember) return []
+    return attendanceEvents
+      .filter((e) => e.employeeId === actingMember.id)
+      .slice(0, 6)
+  }, [actingMember, attendanceEvents])
+
+  const handleVerifyLocationAndRequestKey = async () => {
+    if (!actingMember || !activeWorkspace) return
+    setError(null)
+    setBusy(true)
+
+    try {
+      const pos = await new Promise<GeolocationPosition>((resolve, reject) => {
+        if (!navigator.geolocation) {
+          reject(new Error('Geolocation is not supported by this browser.'))
+          return
+        }
+        navigator.geolocation.getCurrentPosition(resolve, reject, {
+          enableHighAccuracy: true,
+          timeout: 12000,
+          maximumAge: 0,
+        })
+      })
+
+      const lat = pos.coords.latitude
+      const lng = pos.coords.longitude
+      const accuracyMeters = Math.round(pos.coords.accuracy || 25)
+      setCoords({ lat, lng, accuracy: accuracyMeters })
+
+      const headers = await getAuthHeader()
+      const geoRes = await fetch('/api/attendance/verify-geofence', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...headers },
+        body: JSON.stringify({
+          workspaceId: activeWorkspace.id,
+          lat,
+          lng,
+          accuracyMeters,
+          capturedAtIso: new Date(pos.timestamp || Date.now()).toISOString(),
+          zones: activeWorkspace.geofences ?? [],
+        }),
+      })
+      const geoJson = await geoRes.json()
+      if (!geoRes.ok || !geoJson.inside) {
+        setGeoResult({
+          inside: false,
+          distanceMeters: geoJson.distanceMeters ?? 0,
+          reason: geoJson.reason || geoJson.error || 'Outside workspace geofence.',
+        })
+        await recordAttendanceEvent({
+          employeeId: actingMember.id,
+          workspaceId: activeWorkspace.id,
+          eventType: 'geofence_denied',
+          reason: geoJson.reason || 'Outside geofence',
+          distanceMeters: geoJson.distanceMeters,
+          accuracyMeters,
+        })
+        setError(geoJson.reason || geoJson.error || 'You appear to be outside the workspace perimeter.')
+        setBusy(false)
+        return
+      }
+
+      setGeoResult({
+        inside: true,
+        distanceMeters: geoJson.distanceMeters,
+        matchedZoneId: geoJson.matchedZoneId,
+        matchedZoneName: geoJson.matchedZoneName,
+        attestationToken: geoJson.attestationToken,
+      })
+
+      const challengeRes = await fetch('/api/managerkey/challenge', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...headers },
+        body: JSON.stringify({
+          orgId: org?.id ?? actingMember.orgId,
+          employeeId: actingMember.id,
+          employeeName: actingMember.displayName,
+          workspaceId: activeWorkspace.id,
+          workspaceName: activeWorkspace.name,
+          intent,
+          primaryManagerId: primaryManager?.id ?? 'manager',
+          backupManagerIds: actingMember.managerIds ?? [],
+          attestationToken: geoJson.attestationToken,
+        }),
+      })
+      const challengeJson = await challengeRes.json()
+      if (!challengeRes.ok) {
+        throw new Error(challengeJson.error || 'Failed to issue ManagerKey challenge.')
+      }
+
+      setChallengeId(challengeJson.challengeId)
+      setIssuedExpiresAt(challengeJson.expiresAtIso ?? null)
+      setAttemptsLeft(3)
+      setPin('')
+      setStep('pin')
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to verify GPS location.'
+      setError(msg)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   function press(d: string) {
-    if (lockedLeft > 0) return
+    if (lockedLeft > 0 || busy) return
     setError(null)
     setPin((p) => (p.length < 6 ? p + d : p))
   }
+
   function backspace() {
-    if (lockedLeft > 0) return
+    if (lockedLeft > 0 || busy) return
     setPin((p) => p.slice(0, -1))
   }
-  function verify() {
-    if (lockedLeft > 0) return
-    if (pin.length < 6) {
-      setError('Enter all six digits.')
-      return
-    }
-    if (pin !== CORRECT_PIN) {
-      const nextAtt = attempts + 1
-      setAttempts(nextAtt)
-      if (nextAtt >= 3) {
-        setLockedLeft(30)
-        setError('Incorrect PIN. Locked out for 30s.')
-      } else {
-        setError(`Incorrect ManagerKey. (${3 - nextAtt} attempts left) · try 482906`)
-      }
-      return
-    }
-    setStep('verify')
-    setChecking(true)
-    window.setTimeout(() => setChecking(false), 1000)
-  }
-  function reset() {
-    setPin('')
-    setStep('pin')
-    setChecking(false)
+
+  async function verifyPin() {
+    if (!actingMember || !activeWorkspace || !challengeId || !coords) return
+    if (lockedLeft > 0 || pin.length < 6) return
+    setBusy(true)
     setError(null)
-    setAttempts(0)
+
+    try {
+      const headers = await getAuthHeader()
+      const res = await fetch('/api/managerkey/verify-pin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...headers },
+        body: JSON.stringify({
+          challengeId,
+          pin,
+          lat: coords.lat,
+          lng: coords.lng,
+          accuracyMeters: coords.accuracy,
+          zones: activeWorkspace.geofences ?? [],
+        }),
+      })
+      const json = await res.json()
+      if (!res.ok || !json.verified) {
+        const nextLeft = Math.max(0, attemptsLeft - 1)
+        setAttemptsLeft(nextLeft)
+        await recordAttendanceEvent({
+          employeeId: actingMember.id,
+          workspaceId: activeWorkspace.id,
+          eventType: 'pin_failed',
+          reason: json.error || 'Invalid ManagerKey PIN',
+        })
+        if (res.status === 423 || nextLeft === 0) {
+          setLockedLeft(30)
+          setError('Incorrect PIN. Locked out for 30s — request a fresh ManagerKey.')
+        } else {
+          setError(json.error || `Incorrect ManagerKey (${nextLeft} attempts left).`)
+        }
+        setBusy(false)
+        return
+      }
+
+      const nowIso = new Date().toISOString()
+      if (intent === 'clock_in') {
+        const sessionId = `sess_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
+        await createAttendanceSession({
+          id: sessionId,
+          orgId: org?.id ?? actingMember.orgId,
+          employeeId: actingMember.id,
+          workspaceId: activeWorkspace.id,
+          shiftId: todayShift?.id,
+          matchedZoneId: geoResult?.matchedZoneId,
+          status: 'checked_in',
+          clockInAt: nowIso,
+          breakMinutes: 0,
+          verificationMethod: 'managerkey_pin',
+          verifiedByManagerId: primaryManager?.id,
+          distanceMeters: geoResult?.distanceMeters,
+          accuracyMeters: coords.accuracy,
+        })
+        await recordAttendanceEvent({
+          sessionId,
+          employeeId: actingMember.id,
+          workspaceId: activeWorkspace.id,
+          eventType: 'clock_in',
+          distanceMeters: geoResult?.distanceMeters,
+          accuracyMeters: coords.accuracy,
+          serverTimestampIso: nowIso,
+        })
+        setLastReceipt({
+          eventId: sessionId.slice(0, 8).toUpperCase(),
+          site: activeWorkspace.name,
+          issuer: primaryManager?.displayName ?? 'Supervisor',
+          distance: `${Math.round(geoResult?.distanceMeters ?? 0)} m`,
+          timestamp: formatClock(nowIso),
+          intent: 'clock_in',
+        })
+      } else if (activeSession) {
+        await updateAttendanceSession(activeSession.id, {
+          status: 'checked_out',
+          clockOutAt: nowIso,
+        })
+        await recordAttendanceEvent({
+          sessionId: activeSession.id,
+          employeeId: actingMember.id,
+          workspaceId: activeWorkspace.id,
+          eventType: 'clock_out',
+          distanceMeters: geoResult?.distanceMeters,
+          accuracyMeters: coords.accuracy,
+          serverTimestampIso: nowIso,
+        })
+        setLastReceipt({
+          eventId: activeSession.id.slice(0, 8).toUpperCase(),
+          site: activeWorkspace.name,
+          issuer: primaryManager?.displayName ?? 'Supervisor',
+          distance: `${Math.round(geoResult?.distanceMeters ?? 0)} m`,
+          timestamp: formatClock(nowIso),
+          intent: 'clock_out',
+        })
+      }
+
+      setStep('done')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'PIN verification failed.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handleToggleBreak() {
+    if (!actingMember || !activeSession || !activeWorkspace) return
+    setBusy(true)
+    try {
+      const nowIso = new Date().toISOString()
+      if (activeSession.status === 'checked_in') {
+        await updateAttendanceSession(activeSession.id, {
+          status: 'on_break',
+          breakStartedAt: nowIso,
+        })
+        await recordAttendanceEvent({
+          sessionId: activeSession.id,
+          employeeId: actingMember.id,
+          workspaceId: activeWorkspace.id,
+          eventType: 'break_start',
+          serverTimestampIso: nowIso,
+        })
+      } else if (activeSession.status === 'on_break') {
+        const startedMs = activeSession.breakStartedAt ? new Date(activeSession.breakStartedAt).getTime() : Date.now()
+        const extraMins = Math.max(1, Math.round((Date.now() - startedMs) / 60000))
+        await updateAttendanceSession(activeSession.id, {
+          status: 'checked_in',
+          breakMinutes: (activeSession.breakMinutes || 0) + extraMins,
+        })
+        await recordAttendanceEvent({
+          sessionId: activeSession.id,
+          employeeId: actingMember.id,
+          workspaceId: activeWorkspace.id,
+          eventType: 'break_end',
+          serverTimestampIso: nowIso,
+        })
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handleCorrectionRequest(e: React.FormEvent) {
+    e.preventDefault()
+    if (!actingMember || !activeWorkspace || !correctionReason.trim()) return
+    setBusy(true)
+    try {
+      await recordAttendanceEvent({
+        sessionId: activeSession?.id,
+        employeeId: actingMember.id,
+        workspaceId: activeWorkspace.id,
+        eventType: 'correction_requested',
+        reason: correctionReason.trim(),
+      })
+      setCorrectionReason('')
+      setCorrectionSent(true)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function resetFlow() {
+    setPin('')
+    setStep('location')
+    setChallengeId(null)
+    setError(null)
+    setAttemptsLeft(3)
     setLockedLeft(0)
   }
+
+  if (!actingMember) return null
 
   return (
     <div className="space-y-5">
       <PageHeader
         eyebrow="Attendance"
-        title="Check in"
-        meta={`${DEMO.day} · Downtown site · 08:00–16:00`}
+        title={activeSession ? 'Active Shift & Check-out' : 'Check in'}
+        meta={`${today} · ${activeWorkspace?.name ?? 'No workspace'} · ${todayShift ? `${todayShift.startTime}–${todayShift.endTime}` : 'Unscheduled'}`}
         actions={
-          <Tag tone="green">
-            <StatusDot tone="green" pulse /> Gate open
+          <Tag tone={activeSession ? (activeSession.status === 'on_break' ? 'amber' : 'green') : 'orange'}>
+            <StatusDot tone={activeSession ? (activeSession.status === 'on_break' ? 'amber' : 'green') : 'orange'} pulse />
+            {activeSession ? (activeSession.status === 'on_break' ? 'On break' : 'Checked in') : 'Gate ready'}
           </Tag>
         }
       />
+
+      {activeSession && step === 'location' && (
+        <div className="flex flex-wrap items-center justify-between gap-3 border border-green/30 bg-green/5 px-4 py-3">
+          <div className="text-[13px] text-ink">
+            <span className="font-semibold">Shift in progress</span> · Clocked in at{' '}
+            <span className="font-mono">{formatClock(activeSession.clockInAt)}</span> · Break used:{' '}
+            <span className="font-mono">{activeSession.breakMinutes}m</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleToggleBreak()}
+              className="inline-flex min-h-[38px] items-center gap-1.5 border border-rule-2 bg-white px-3 text-[12px] font-medium text-ink hover:border-ink disabled:opacity-50"
+            >
+              <Coffee className="size-3.5 text-amber" />
+              {activeSession.status === 'on_break' ? 'End break' : 'Start break'}
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className="grid items-start gap-5 lg:grid-cols-[1fr_336px]">
         <div className="docket overflow-hidden">
@@ -127,42 +492,126 @@ export default function Attendance() {
           </div>
 
           <div className="p-5">
-            <div className="flex items-center justify-between border-b border-rule pb-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-rule pb-4">
               <div className="flex items-center gap-3">
-                <div className="flex size-10 items-center justify-center bg-ink font-mono text-[11px] text-paper">AO</div>
+                <div className="flex size-10 items-center justify-center bg-ink font-mono text-[11px] text-paper">
+                  {getInitials(actingMember.displayName)}
+                </div>
                 <div>
-                  <div className="font-display text-sm font-bold">Amara Okafor</div>
+                  <div className="font-display text-sm font-bold">{actingMember.displayName}</div>
                   <div className="font-mono text-[10px] uppercase tracking-[0.1em] text-muted">
-                    EMP-1042 · Line cook
+                    {actingMember.title}
                   </div>
                 </div>
               </div>
-              <div className="text-right">
-                <div className="mono-label !text-[9px]">Shift</div>
-                <div className="font-mono text-[11px] text-ink">08:00–16:00</div>
-              </div>
+              {assignedWorkspaces.length > 1 ? (
+                <select
+                  aria-label="Select workspace"
+                  value={activeWorkspace?.id ?? ''}
+                  onChange={(e) => setSelectedWorkspaceId(e.target.value)}
+                  className="border border-rule bg-paper px-2.5 py-1.5 font-mono text-[11px] text-ink"
+                >
+                  {assignedWorkspaces.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.name} ({w.code})
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <div className="text-right">
+                  <div className="mono-label !text-[9px]">Site</div>
+                  <div className="font-mono text-[11px] text-ink">{activeWorkspace?.name ?? '—'}</div>
+                </div>
+              )}
             </div>
+
+            {step === 'location' && (
+              <div className="mt-5">
+                <div className="flex items-center justify-between">
+                  <span className="mono-label">Step 01 · Verify geofence</span>
+                  <span className="font-mono text-[10px] text-muted">read once · server-verified</span>
+                </div>
+                <GeofenceMap
+                  state={geoResult?.inside === false ? 'outside' : 'inside'}
+                  distance={geoResult ? `${Math.round(geoResult.distanceMeters)} m` : 'Pending GPS'}
+                  site={activeWorkspace?.name ?? 'Workspace'}
+                  gateLabel={geoResult?.matchedZoneName || activeWorkspace?.geofences?.[0]?.name || 'Site perimeter'}
+                  className="mt-2.5 h-[190px]"
+                />
+                <div className="mt-4 border border-rule bg-paper-2 p-3">
+                  <div className="flex items-center justify-between">
+                    <span className="flex items-center gap-2 text-[13px] text-ink-2">
+                      <MapPin className={cn('size-4', geoResult?.inside === false ? 'text-red' : 'text-green')} />
+                      {geoResult
+                        ? geoResult.inside
+                          ? `Inside ${activeWorkspace?.name}`
+                          : `Outside ${activeWorkspace?.name}`
+                        : `Ready to read GPS for ${activeWorkspace?.name ?? 'site'}`}
+                    </span>
+                    <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-muted">
+                      {intent === 'clock_in' ? 'Clock in' : 'Clock out'}
+                    </span>
+                  </div>
+                  <div className="mt-1 font-mono text-[10px] text-muted">
+                    Your manager receives a single-use 60s ManagerKey PIN once GPS is inside the perimeter.
+                  </div>
+                </div>
+
+                {error && (
+                  <p className="mt-3 border border-red/30 bg-red/5 px-3 py-2 text-[12px] text-red">{error}</p>
+                )}
+
+                <button
+                  type="button"
+                  disabled={busy || !activeWorkspace}
+                  onClick={() => void handleVerifyLocationAndRequestKey()}
+                  className="mt-4 inline-flex h-11 w-full items-center justify-center gap-2 bg-ink text-sm font-medium text-paper transition-colors hover:bg-orange disabled:opacity-50"
+                >
+                  {busy ? (
+                    <>
+                      <RefreshCw className="size-4 animate-spin" /> Checking GPS &amp; requesting ManagerKey…
+                    </>
+                  ) : (
+                    <>
+                      Verify GPS &amp; request ManagerKey <ArrowRight className="size-4" />
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
 
             {step === 'pin' && (
               <div className="mx-auto mt-5 max-w-[380px]">
                 <div className="flex items-center justify-between">
-                  <span className="mono-label">Enter ManagerKey</span>
-                  <span className="font-mono text-[10px] text-muted">demo 4829 06</span>
+                  <span className="mono-label">Step 02 · Enter ManagerKey</span>
+                  <span className="font-mono text-[10px] text-muted">
+                    {issuedExpiresAt ? `Expires ${formatClock(issuedExpiresAt)}` : '60s window'}
+                  </span>
                 </div>
-                <PinCells value={pin} className="mt-2.5" state={error ? 'error' : 'idle'} />
-                {error && <p className="mt-2 font-mono text-[10px] text-red">{error}</p>}
-                {lockedLeft > 0 && (
-                  <p className="mt-1 font-mono text-[10px] text-amber">
-                    Rate-limited: retry in {lockedLeft}s
-                  </p>
-                )}
+                <p className="mt-1 text-[12px] text-muted">
+                  Ask <span className="font-medium text-ink">{primaryManager?.displayName ?? 'your manager'}</span> for
+                  the 6-digit PIN issued for this {intent === 'clock_in' ? 'check-in' : 'check-out'}.
+                </p>
 
-                <div className="mt-4 grid grid-cols-3 gap-1.5">
+                <div className="mt-3">
+                  <PinCells value={pin} />
+                </div>
+
+                <div className="mt-2 min-h-[18px]">
+                  {error && (
+                    <p className="font-mono text-[10px] text-red">
+                      {error}
+                      {lockedLeft > 0 && ` (${lockedLeft}s)`}
+                    </p>
+                  )}
+                </div>
+
+                <div className="mt-2 grid grid-cols-3 gap-1.5">
                   {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => (
                     <button
                       key={d}
                       type="button"
-                      disabled={lockedLeft > 0}
+                      disabled={lockedLeft > 0 || busy}
                       onClick={() => press(d)}
                       className="h-11 border border-rule bg-white font-mono text-lg text-ink transition-colors hover:bg-paper-2 active:translate-y-px disabled:opacity-50"
                     >
@@ -171,16 +620,15 @@ export default function Attendance() {
                   ))}
                   <button
                     type="button"
-                    disabled={lockedLeft > 0}
+                    disabled={lockedLeft > 0 || busy}
                     onClick={() => setPin('')}
                     className="h-11 border border-rule bg-paper-2 font-mono text-[10px] uppercase tracking-[0.1em] text-muted transition-colors hover:text-ink active:translate-y-px"
                   >
                     Clear
                   </button>
                   <button
-                    key="0"
                     type="button"
-                    disabled={lockedLeft > 0}
+                    disabled={lockedLeft > 0 || busy}
                     onClick={() => press('0')}
                     className="h-11 border border-rule bg-white font-mono text-lg text-ink transition-colors hover:bg-paper-2 active:translate-y-px"
                   >
@@ -188,7 +636,7 @@ export default function Attendance() {
                   </button>
                   <button
                     type="button"
-                    disabled={lockedLeft > 0}
+                    disabled={lockedLeft > 0 || busy}
                     onClick={backspace}
                     aria-label="Delete digit"
                     className="flex h-11 items-center justify-center border border-rule bg-white text-ink transition-colors hover:bg-paper-2 active:translate-y-px"
@@ -197,87 +645,52 @@ export default function Attendance() {
                   </button>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={verify}
-                  disabled={pin.length < 6 || lockedLeft > 0}
-                  className={cn(
-                    'mt-4 inline-flex h-11 w-full items-center justify-center gap-2 text-sm font-medium transition-colors',
-                    pin.length === 6 && lockedLeft === 0
-                      ? 'bg-ink text-paper hover:bg-orange'
-                      : 'cursor-not-allowed bg-paper-3 text-muted',
-                  )}
-                >
-                  Verify location <ArrowRight className="size-4" />
-                </button>
-                <p className="mt-2 flex items-center justify-center gap-1.5 font-mono text-[9px] uppercase tracking-[0.1em] text-muted">
-                  <Lock className="size-3" /> Single use · 60-second window · 3 attempts max
-                </p>
-              </div>
-            )}
-
-            {step === 'verify' && (
-              <div className="mt-5">
-                <div className="flex items-center justify-between">
-                  <span className="mono-label">Verify location</span>
-                  <span className="font-mono text-[10px] text-muted">read once</span>
-                </div>
-                <GeofenceMap state="inside" distance="42 m" className="mt-2.5 h-[180px]" />
-                <div className="mt-4 border border-rule bg-paper-2 p-3">
-                  <div className="flex items-center justify-between">
-                    <span className="flex items-center gap-2 text-[13px] text-ink-2">
-                      <MapPin className="size-4 text-green" /> Inside Downtown site
-                    </span>
-                    <span
-                      className={cn(
-                        'font-mono text-[10px] uppercase tracking-[0.1em]',
-                        checking ? 'text-amber' : 'text-green',
-                      )}
-                    >
-                      {checking ? 'Checking…' : 'Verified'}
-                    </span>
-                  </div>
-                  <div className="mt-1 font-mono text-[10px] text-muted">42 m from centre · mock-location check passed</div>
-                </div>
                 <div className="mt-4 flex gap-2">
                   <button
                     type="button"
-                    onClick={() => setStep('pin')}
+                    onClick={resetFlow}
                     className="inline-flex h-11 items-center gap-1.5 border border-rule-2 bg-white px-4 text-sm font-medium text-ink transition-colors hover:border-ink"
                   >
                     <ArrowLeft className="size-4" /> Back
                   </button>
                   <button
                     type="button"
-                    onClick={() => setStep('done')}
-                    disabled={checking}
+                    onClick={() => void verifyPin()}
+                    disabled={pin.length < 6 || lockedLeft > 0 || busy}
                     className={cn(
                       'inline-flex h-11 flex-1 items-center justify-center gap-2 text-sm font-medium transition-colors',
-                      checking ? 'cursor-wait bg-paper-3 text-muted' : 'bg-ink text-paper hover:bg-orange',
+                      pin.length === 6 && lockedLeft === 0 && !busy
+                        ? 'bg-ink text-paper hover:bg-orange'
+                        : 'cursor-not-allowed bg-paper-3 text-muted',
                     )}
                   >
-                    Confirm check-in <ArrowRight className="size-4" />
+                    {busy ? 'Verifying…' : intent === 'clock_in' ? 'Confirm check-in' : 'Confirm check-out'}
+                    {intent === 'clock_in' ? <ArrowRight className="size-4" /> : <LogOut className="size-4" />}
                   </button>
                 </div>
+                <p className="mt-2 flex items-center justify-center gap-1.5 font-mono text-[9px] uppercase tracking-[0.1em] text-muted">
+                  <Lock className="size-3" /> Single use · 60-second window · 3 attempts max
+                </p>
               </div>
             )}
 
-            {step === 'done' && (
+            {step === 'done' && lastReceipt && (
               <div className="mt-5 flex flex-col items-center border border-green/30 bg-green/5 px-6 py-8 text-center">
                 <div className="flex size-12 items-center justify-center rounded-full bg-green text-white">
                   <Check className="size-6" />
                 </div>
-                <h2 className="mt-4 font-display text-xl font-extrabold">Checked in at 07:58</h2>
+                <h2 className="mt-4 font-display text-xl font-extrabold">
+                  {lastReceipt.intent === 'clock_in' ? 'Checked in' : 'Checked out'} at {lastReceipt.timestamp}
+                </h2>
                 <p className="mt-1 max-w-xs text-[13px] text-muted">
-                  Signed by J. Ruiz. Your shift starts at 08:00. Location was read once and attached to the
-                  event.
+                  Verified with {lastReceipt.issuer}. Location was read once and attached to the attendance ledger.
                 </p>
                 <div className="mt-4 grid w-full max-w-xs grid-cols-2 gap-px border border-rule bg-rule">
                   {[
-                    ['Event', 'EVT-9F2A'],
-                    ['Site', 'Downtown'],
-                    ['Issuer', 'J. Ruiz'],
-                    ['Location', '42 m'],
+                    ['Event', lastReceipt.eventId],
+                    ['Site', lastReceipt.site],
+                    ['Issuer', lastReceipt.issuer],
+                    ['Location', lastReceipt.distance],
                   ].map(([k, v]) => (
                     <div key={k} className="bg-white px-3 py-2 text-left">
                       <div className="mono-label !text-[9px]">{k}</div>
@@ -288,16 +701,16 @@ export default function Attendance() {
                 <div className="mt-5 flex gap-2">
                   <button
                     type="button"
-                    onClick={reset}
+                    onClick={resetFlow}
                     className="inline-flex h-10 items-center border border-rule-2 bg-white px-4 text-[13px] font-medium text-ink hover:border-ink"
                   >
-                    Check in again (replay)
+                    Done
                   </button>
                   <Link
                     to="/app/home"
                     className="inline-flex h-10 items-center gap-1.5 bg-ink px-4 text-[13px] font-medium text-paper hover:bg-orange"
                   >
-                    Today's tasks <ArrowRight className="size-3.5" />
+                    Today&apos;s tasks <ArrowRight className="size-3.5" />
                   </Link>
                 </div>
               </div>
@@ -308,11 +721,11 @@ export default function Attendance() {
         <div className="space-y-4">
           <SectionCard title="Shift" bodyClassName="divide-y divide-rule">
             {[
-              ['Site', 'Downtown'],
-              ['Role', 'Line cook'],
-              ['Shift', '08:00–16:00'],
-              ['Break', '30 min · 12:00'],
-              ['Supervisor', 'J. Ruiz'],
+              ['Site', activeWorkspace?.name ?? '—'],
+              ['Role', actingMember.title],
+              ['Shift', todayShift ? `${todayShift.startTime}–${todayShift.endTime}` : 'Unscheduled'],
+              ['Break', todayShift ? `${todayShift.breakMinutes} min` : `${activeSession?.breakMinutes ?? 0} min used`],
+              ['Supervisor', primaryManager?.displayName ?? '—'],
             ].map(([k, v]) => (
               <div key={k} className="flex items-center justify-between px-4 py-2.5">
                 <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-muted">{k}</span>
@@ -322,22 +735,51 @@ export default function Attendance() {
           </SectionCard>
 
           <SectionCard title="Audit trail" bodyClassName="p-4">
-            <ol className="space-y-3">
-              {[
-                ['07:57:06', 'ManagerKey issued by J. Ruiz'],
-                ['07:58:02', 'PIN entered (single use)'],
-                ['07:58:03', 'Geofence verified · 42 m'],
-                ['07:58:03', 'Check-in event signed'],
-              ].map(([t, d], i) => (
-                <li key={d} className="flex gap-3">
-                  <span className={cn('mt-1 size-1.5 shrink-0 rounded-full', i === 3 ? 'bg-orange' : 'bg-rule-2')} />
-                  <div>
-                    <div className="font-mono text-[10px] text-muted">{t}</div>
-                    <div className="text-[12px] text-ink-2">{d}</div>
-                  </div>
-                </li>
-              ))}
-            </ol>
+            {myAuditTrail.length === 0 ? (
+              <p className="text-[12px] text-muted">No attendance events recorded yet.</p>
+            ) : (
+              <ol className="space-y-3">
+                {myAuditTrail.map((evt, i) => (
+                  <li key={evt.id} className="flex gap-3">
+                    <span
+                      className={cn('mt-1 size-1.5 shrink-0 rounded-full', i === 0 ? 'bg-orange' : 'bg-rule-2')}
+                    />
+                    <div>
+                      <div className="font-mono text-[10px] text-muted">{formatClock(evt.serverTimestampIso)}</div>
+                      <div className="text-[12px] text-ink-2 capitalize">
+                        {evt.eventType.replace(/_/g, ' ')}
+                        {typeof evt.distanceMeters === 'number' ? ` · ${Math.round(evt.distanceMeters)} m` : ''}
+                      </div>
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </SectionCard>
+
+          <SectionCard title="Missed punch?" eyebrow="Correction" bodyClassName="p-4">
+            <form onSubmit={(e) => void handleCorrectionRequest(e)} className="space-y-2.5">
+              <textarea
+                rows={2}
+                value={correctionReason}
+                onChange={(e) => {
+                  setCorrectionReason(e.target.value)
+                  setCorrectionSent(false)
+                }}
+                placeholder="Explain missed clock-in/out time for manager review…"
+                className="w-full border border-rule bg-paper p-2.5 text-[12px] text-ink"
+              />
+              {correctionSent && (
+                <p className="font-mono text-[10px] text-green">Correction request sent to manager.</p>
+              )}
+              <button
+                type="submit"
+                disabled={busy || !correctionReason.trim()}
+                className="inline-flex min-h-[36px] w-full items-center justify-center gap-1.5 border border-rule-2 bg-white px-3 font-mono text-[10px] uppercase tracking-[0.1em] text-ink hover:border-ink disabled:opacity-50"
+              >
+                <AlertTriangle className="size-3 text-amber" /> Request correction
+              </button>
+            </form>
           </SectionCard>
 
           <div className="border border-rule bg-white p-4">
@@ -346,7 +788,7 @@ export default function Attendance() {
               <span className="mono-label !text-ink">Privacy</span>
             </div>
             <p className="mt-2 text-[12px] leading-relaxed text-muted">
-              Location is read once, at check-in. CrewOS does not track movement before or after the shift.
+              Location is read once, at check-in or check-out. CrewOS does not track movement before or after the shift.
             </p>
           </div>
         </div>
