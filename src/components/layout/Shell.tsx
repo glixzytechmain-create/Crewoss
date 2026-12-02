@@ -1,12 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { NavLink, Outlet, Link, useLocation } from 'react-router'
 import { motion, AnimatePresence } from 'motion/react'
-import { MoreHorizontal, X } from 'lucide-react'
+import { LogOut, MoreHorizontal, X } from 'lucide-react'
 import { NAV, type Surface } from './nav'
 import { cn } from '@/lib/utils'
 import { Logo } from '@/components/ui/Logo'
-import { useCrewStore } from '@/lib/store'
-import DemoTour from '@/components/DemoTour'
+import { useCrewOS } from '@/context/CrewOSContext'
 
 const LABEL: Record<Surface, string> = { app: 'Crew', manager: 'Manager', admin: 'Admin' }
 
@@ -17,37 +16,44 @@ export default function Shell({ surface }: { surface: Surface }) {
   const overflowItems = items.slice(4)
   const [moreOpen, setMoreOpen] = useState(false)
 
-  const tickClock = useCrewStore((s) => s.tickClock)
-  const setRole = useCrewStore((s) => s.setRole)
-  const employees = useCrewStore((s) => s.employees)
+  const {
+    org,
+    actingMember,
+    isAdmin,
+    hasAnyDelegatedPerks,
+    logout,
+  } = useCrewOS()
 
-  const roleMap: Record<Surface, 'employee' | 'manager' | 'admin'> = {
-    app: 'employee',
-    manager: 'manager',
-    admin: 'admin',
-  }
+  const allowedSurfaces: Surface[] = isAdmin
+    ? ['app', 'manager', 'admin']
+    : hasAnyDelegatedPerks
+      ? ['app', 'manager']
+      : ['app']
 
-  useEffect(() => {
-    setRole(roleMap[surface])
-  }, [surface, setRole])
-
-  useEffect(() => {
-    const id = setInterval(() => tickClock(), 1000)
-    return () => clearInterval(id)
-  }, [tickClock])
-
-  const user =
-    employees.find((e) => e.surfaceRole === roleMap[surface]) ?? employees[0]
+  const displayName = actingMember?.displayName || 'Crew Member'
+  const roleTitle = actingMember?.title || actingMember?.role || 'Member'
+  const initials =
+    displayName
+      .trim()
+      .split(/\s+/)
+      .map((p) => p[0] || '')
+      .join('')
+      .slice(0, 2)
+      .toUpperCase() || 'CO'
 
   return (
     <div className="flex h-full bg-paper">
-      <DemoTour />
       <aside className="hidden w-60 shrink-0 flex-col border-r border-rule bg-paper-2 md:flex">
         <div className="flex h-16 items-center justify-between border-b border-rule px-4">
           <Link to="/" aria-label="CrewOS home">
             <Logo />
           </Link>
         </div>
+        {org && (
+          <div className="border-b border-rule px-4 py-2 font-mono text-[10px] uppercase tracking-[0.08em] text-muted truncate">
+            {org.name}
+          </div>
+        )}
 
         <nav className="flex-1 overflow-y-auto px-2 py-3" aria-label={`${LABEL[surface]} navigation`}>
           {items.map(({ label, to, icon: Icon }) => (
@@ -70,32 +76,50 @@ export default function Shell({ surface }: { surface: Surface }) {
         </nav>
 
         <div className="border-t border-rule p-3 space-y-3">
-          <div className="flex items-center gap-2.5">
-            <div className="flex size-8 shrink-0 items-center justify-center bg-ink font-mono text-[11px] text-paper">
-              {user.initials}
-            </div>
-            <div className="min-w-0">
-              <div className="truncate text-[13px] font-medium text-ink">{user.name}</div>
-              <div className="truncate font-mono text-[11px] uppercase tracking-[0.06em] text-muted">
-                {user.roleTitle}
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="flex size-8 shrink-0 items-center justify-center bg-ink font-mono text-[11px] text-paper">
+                {initials}
+              </div>
+              <div className="min-w-0">
+                <div className="truncate text-[13px] font-medium text-ink">{displayName}</div>
+                <div className="truncate font-mono text-[11px] uppercase tracking-[0.06em] text-muted">
+                  {roleTitle}
+                </div>
               </div>
             </div>
+            <button
+              type="button"
+              onClick={logout}
+              title="Sign out"
+              aria-label="Sign out"
+              className="p-1.5 text-muted hover:text-ink"
+            >
+              <LogOut className="size-4" />
+            </button>
           </div>
 
-          <div className="grid grid-cols-3 gap-px border border-rule bg-rule">
-            {(Object.keys(NAV) as Surface[]).map((s) => (
-              <Link
-                key={s}
-                to={`/${s}`}
-                className={cn(
-                  'bg-paper px-1 py-1.5 text-center font-mono text-[10px] uppercase tracking-[0.06em] transition-colors',
-                  s === surface ? 'bg-ink text-paper' : 'text-muted hover:text-ink',
-                )}
-              >
-                {LABEL[s]}
-              </Link>
-            ))}
-          </div>
+          {allowedSurfaces.length > 1 && (
+            <div
+              className={cn(
+                'grid gap-px border border-rule bg-rule',
+                allowedSurfaces.length === 3 ? 'grid-cols-3' : 'grid-cols-2',
+              )}
+            >
+              {allowedSurfaces.map((s) => (
+                <Link
+                  key={s}
+                  to={`/${s}`}
+                  className={cn(
+                    'bg-paper px-1 py-1.5 text-center font-mono text-[10px] uppercase tracking-[0.06em] transition-colors',
+                    s === surface ? 'bg-ink text-paper' : 'text-muted hover:text-ink',
+                  )}
+                >
+                  {LABEL[s]}
+                </Link>
+              ))}
+            </div>
+          )}
         </div>
       </aside>
 
@@ -105,19 +129,31 @@ export default function Shell({ surface }: { surface: Surface }) {
           <Link to="/" aria-label="CrewOS home">
             <Logo compact />
           </Link>
-          <div className="flex border border-rule">
-            {(Object.keys(NAV) as Surface[]).map((s) => (
-              <Link
-                key={s}
-                to={`/${s}`}
-                className={cn(
-                  'min-h-[36px] flex items-center px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.06em]',
-                  s === surface ? 'bg-ink text-paper' : 'bg-paper text-muted',
-                )}
-              >
-                {LABEL[s]}
-              </Link>
-            ))}
+          <div className="flex items-center gap-2">
+            {allowedSurfaces.length > 1 && (
+              <div className="flex border border-rule">
+                {allowedSurfaces.map((s) => (
+                  <Link
+                    key={s}
+                    to={`/${s}`}
+                    className={cn(
+                      'min-h-[36px] flex items-center px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.06em]',
+                      s === surface ? 'bg-ink text-paper' : 'bg-paper text-muted',
+                    )}
+                  >
+                    {LABEL[s]}
+                  </Link>
+                ))}
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={logout}
+              aria-label="Sign out"
+              className="p-2 text-muted hover:text-ink"
+            >
+              <LogOut className="size-4" />
+            </button>
           </div>
         </div>
 

@@ -116,6 +116,11 @@ export interface GeofenceZone {
   active: boolean;
 }
 
+export interface OrgHoliday {
+  date: string; // YYYY-MM-DD
+  name: string;
+}
+
 export interface Organization {
   id: string;
   name: string;
@@ -126,6 +131,10 @@ export interface Organization {
   status: 'active' | 'suspended';
   ownerUid: string;
   requirePinOnClockOut: boolean;
+  gracePeriodMinutes?: number;
+  roundingPolicy?: 'none' | '5m' | '15m';
+  holidays?: OrgHoliday[];
+  blackoutDates?: string[];
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -138,6 +147,8 @@ export interface Department {
   description?: string;
   accentColor: string;
   leadMemberId?: string;
+  parentDepartmentId?: string;
+  status?: 'active' | 'archived';
   createdBy: string;
   createdAt?: unknown;
   updatedAt?: unknown;
@@ -152,6 +163,8 @@ export interface WorkspaceCodeIndex {
   status: 'active' | 'inactive';
   updatedAt?: unknown;
 }
+
+export type ChatModerationScope = 'entire_workspace' | 'department_hierarchy' | 'custom_departments';
 
 export interface OrgMember {
   id: string;
@@ -169,9 +182,12 @@ export interface OrgMember {
   managerIds: string[];
   primaryManagerId?: string;
   permissions: MemberPermission[];
+  chatModerationScope?: ChatModerationScope;
+  chatModerationDepartmentIds?: string[];
   annualLeaveBalance: number;
   sickLeaveBalance: number;
   personalLeaveBalance: number;
+  onboardingCompleted?: boolean;
   createdBy?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
@@ -290,6 +306,8 @@ export interface AttendanceEvent {
     | 'geofence_denied'
     | 'pin_failed'
     | 'correction_requested'
+    | 'correction_approved'
+    | 'correction_rejected'
     | 'manager_override';
   actorMemberId: string;
   reason?: string;
@@ -379,8 +397,9 @@ export interface Channel {
   id: string;
   orgId: string;
   name: string;
-  kind: 'announcement' | 'team' | 'workspace' | 'direct';
+  kind: 'announcement' | 'team' | 'workspace' | 'department' | 'direct';
   scopeId?: string;
+  workspaceId?: string;
   postRoles: string[];
   memberIds: string[];
   description?: string;
@@ -397,6 +416,8 @@ export interface ChannelMessage {
   authorRole?: string;
   body: string;
   pinned: boolean;
+  deleted?: boolean;
+  moderatedBy?: string;
   createdAt?: unknown;
 }
 

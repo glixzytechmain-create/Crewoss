@@ -160,7 +160,7 @@ service cloud.firestore {
 
     function isValidOrg(data, orgId) {
       return data.keys().hasAll(['id', 'name', 'slug', 'timezone', 'locale', 'workingWeek', 'status', 'ownerUid', 'requirePinOnClockOut', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'name', 'slug', 'timezone', 'locale', 'workingWeek', 'status', 'ownerUid', 'requirePinOnClockOut', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'slug', 'timezone', 'locale', 'workingWeek', 'status', 'ownerUid', 'requirePinOnClockOut', 'gracePeriodMinutes', 'roundingPolicy', 'holidays', 'blackoutDates', 'createdAt', 'updatedAt'])
         && data.id == orgId
         && isValidString(data.name, 2, 120)
         && isValidString(data.slug, 2, 80)
@@ -170,6 +170,10 @@ service cloud.firestore {
         && data.status in ['active', 'suspended']
         && isValidId(data.ownerUid)
         && data.requirePinOnClockOut is bool
+        && (!('gracePeriodMinutes' in data) || (data.gracePeriodMinutes is number && data.gracePeriodMinutes >= 0 && data.gracePeriodMinutes <= 120))
+        && (!('roundingPolicy' in data) || data.roundingPolicy in ['none', '5m', '15m'])
+        && (!('holidays' in data) || (data.holidays is list && data.holidays.size() <= 50))
+        && (!('blackoutDates' in data) || isValidBoundedList(data.blackoutDates, 50))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -191,7 +195,7 @@ service cloud.firestore {
 
     function isValidOrgMember(data, orgId, memberId) {
       return data.keys().hasAll(['id', 'orgId', 'displayName', 'title', 'role', 'status', 'teamIds', 'workspaceIds', 'managerIds', 'annualLeaveBalance', 'sickLeaveBalance', 'personalLeaveBalance', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'orgId', 'userId', 'email', 'whatsappPhone', 'displayName', 'title', 'role', 'status', 'teamIds', 'departmentIds', 'workspaceIds', 'managerIds', 'primaryManagerId', 'permissions', 'annualLeaveBalance', 'sickLeaveBalance', 'personalLeaveBalance', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'orgId', 'userId', 'email', 'whatsappPhone', 'displayName', 'title', 'role', 'status', 'teamIds', 'departmentIds', 'workspaceIds', 'managerIds', 'primaryManagerId', 'permissions', 'chatModerationScope', 'chatModerationDepartmentIds', 'annualLeaveBalance', 'sickLeaveBalance', 'personalLeaveBalance', 'onboardingCompleted', 'createdBy', 'createdAt', 'updatedAt'])
         && data.id == memberId
         && data.orgId == orgId
         && (!('userId' in data) || isValidString(data.userId, 0, 128))
@@ -207,6 +211,9 @@ service cloud.firestore {
         && isValidBoundedList(data.managerIds, 10)
         && (!('primaryManagerId' in data) || isValidString(data.primaryManagerId, 0, 128))
         && (!('permissions' in data) || isValidBoundedList(data.permissions, 20))
+        && (!('chatModerationScope' in data) || data.chatModerationScope in ['entire_workspace', 'department_hierarchy', 'custom_departments'])
+        && (!('chatModerationDepartmentIds' in data) || isValidBoundedList(data.chatModerationDepartmentIds, 30))
+        && (!('onboardingCompleted' in data) || data.onboardingCompleted is bool)
         && (!('createdBy' in data) || isValidString(data.createdBy, 0, 128))
         && data.annualLeaveBalance is number && data.annualLeaveBalance >= -5 && data.annualLeaveBalance <= 120
         && data.sickLeaveBalance is number && data.sickLeaveBalance >= -5 && data.sickLeaveBalance <= 120
@@ -217,7 +224,7 @@ service cloud.firestore {
 
     function isValidDepartment(data, orgId, departmentId) {
       return data.keys().hasAll(['id', 'orgId', 'workspaceId', 'name', 'accentColor', 'createdBy', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'orgId', 'workspaceId', 'name', 'description', 'accentColor', 'leadMemberId', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'orgId', 'workspaceId', 'name', 'description', 'accentColor', 'leadMemberId', 'parentDepartmentId', 'status', 'createdBy', 'createdAt', 'updatedAt'])
         && data.id == departmentId
         && data.orgId == orgId
         && isValidId(data.workspaceId)
@@ -225,6 +232,8 @@ service cloud.firestore {
         && (!('description' in data) || isValidString(data.description, 0, 240))
         && isValidString(data.accentColor, 3, 30)
         && (!('leadMemberId' in data) || isValidString(data.leadMemberId, 0, 128))
+        && (!('parentDepartmentId' in data) || isValidString(data.parentDepartmentId, 0, 128))
+        && (!('status' in data) || data.status in ['active', 'archived'])
         && isValidString(data.createdBy, 1, 128)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -334,7 +343,7 @@ service cloud.firestore {
         && (!('sessionId' in data) || isValidString(data.sessionId, 0, 128))
         && isValidString(data.employeeId, 1, 128)
         && isValidString(data.workspaceId, 1, 128)
-        && data.eventType in ['clock_in', 'break_start', 'break_end', 'clock_out', 'geofence_denied', 'pin_failed', 'correction_requested', 'manager_override']
+        && data.eventType in ['clock_in', 'break_start', 'break_end', 'clock_out', 'geofence_denied', 'pin_failed', 'correction_requested', 'correction_approved', 'correction_rejected', 'manager_override']
         && isValidString(data.actorMemberId, 1, 128)
         && (!('reason' in data) || isValidString(data.reason, 0, 300))
         && (!('distanceMeters' in data) || (data.distanceMeters is number && data.distanceMeters >= 0))
@@ -431,12 +440,13 @@ service cloud.firestore {
 
     function isValidChannel(data, orgId, channelId) {
       return data.keys().hasAll(['id', 'orgId', 'name', 'kind', 'postRoles', 'memberIds', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'orgId', 'name', 'kind', 'scopeId', 'postRoles', 'memberIds', 'description', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'orgId', 'name', 'kind', 'scopeId', 'workspaceId', 'postRoles', 'memberIds', 'description', 'createdAt', 'updatedAt'])
         && data.id == channelId
         && data.orgId == orgId
         && isValidString(data.name, 1, 100)
-        && data.kind in ['announcement', 'team', 'workspace', 'direct']
+        && data.kind in ['announcement', 'team', 'workspace', 'department', 'direct']
         && (!('scopeId' in data) || isValidString(data.scopeId, 0, 128))
+        && (!('workspaceId' in data) || isValidString(data.workspaceId, 0, 128))
         && isValidBoundedList(data.postRoles, 10)
         && isValidBoundedList(data.memberIds, 50)
         && (!('description' in data) || isValidString(data.description, 0, 300))
@@ -446,7 +456,7 @@ service cloud.firestore {
 
     function isValidChannelMessage(data, orgId, channelId, messageId) {
       return data.keys().hasAll(['id', 'orgId', 'channelId', 'authorMemberId', 'authorName', 'body', 'pinned', 'createdAt'])
-        && data.keys().hasOnly(['id', 'orgId', 'channelId', 'authorMemberId', 'authorName', 'authorRole', 'body', 'pinned', 'createdAt'])
+        && data.keys().hasOnly(['id', 'orgId', 'channelId', 'authorMemberId', 'authorName', 'authorRole', 'body', 'pinned', 'deleted', 'moderatedBy', 'createdAt'])
         && data.id == messageId
         && data.orgId == orgId
         && data.channelId == channelId
@@ -455,6 +465,8 @@ service cloud.firestore {
         && (!('authorRole' in data) || isValidString(data.authorRole, 0, 40))
         && isValidString(data.body, 1, 2000)
         && data.pinned is bool
+        && (!('deleted' in data) || data.deleted is bool)
+        && (!('moderatedBy' in data) || isValidString(data.moderatedBy, 0, 128))
         && data.createdAt is timestamp;
     }
 
@@ -544,7 +556,7 @@ service cloud.firestore {
       allow get: if isValidId(orgId) && hasActiveOrgAccess(orgId);
       allow list: if false;
       allow create: if isSignedIn() && isValidId(orgId) && isValidOrg(incoming(), orgId) && incoming().ownerUid == request.auth.uid && incoming().createdAt == request.time && incoming().updatedAt == request.time;
-      allow update: if isValidId(orgId) && isValidOrg(incoming(), orgId) && isOrgAdmin(orgId) && incoming().id == existing().id && incoming().ownerUid == existing().ownerUid && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'timezone', 'locale', 'workingWeek', 'status', 'requirePinOnClockOut', 'updatedAt']);
+      allow update: if isValidId(orgId) && isValidOrg(incoming(), orgId) && isOrgAdmin(orgId) && incoming().id == existing().id && incoming().ownerUid == existing().ownerUid && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'timezone', 'locale', 'workingWeek', 'status', 'requirePinOnClockOut', 'gracePeriodMinutes', 'roundingPolicy', 'holidays', 'blackoutDates', 'updatedAt']);
       allow delete: if false;
 
       // Master Gate User Links (Hardened with Delegated Enrollment + Immutable Admin Immunity)
@@ -608,18 +620,19 @@ service cloud.firestore {
             (
               isOrgAdmin(orgId)
               && (existing().role != 'owner' || incoming().role == 'owner')
-              && incoming().diff(existing()).affectedKeys().hasOnly(['userId', 'email', 'whatsappPhone', 'displayName', 'title', 'role', 'status', 'teamIds', 'departmentIds', 'workspaceIds', 'managerIds', 'primaryManagerId', 'permissions', 'annualLeaveBalance', 'sickLeaveBalance', 'personalLeaveBalance', 'updatedAt'])
+              && incoming().diff(existing()).affectedKeys().hasOnly(['userId', 'email', 'whatsappPhone', 'displayName', 'title', 'role', 'status', 'teamIds', 'departmentIds', 'workspaceIds', 'managerIds', 'primaryManagerId', 'permissions', 'chatModerationScope', 'chatModerationDepartmentIds', 'annualLeaveBalance', 'sickLeaveBalance', 'personalLeaveBalance', 'updatedAt'])
             ) ||
             (
               !isTargetAdminData(existing())
               && !isTargetAdminData(incoming())
               && (
-                (hasPerk(orgId, 'manage_roles_and_perks') && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'title', 'role', 'status', 'teamIds', 'departmentIds', 'workspaceIds', 'managerIds', 'primaryManagerId', 'permissions', 'whatsappPhone', 'updatedAt'])) ||
+                (hasPerk(orgId, 'manage_roles_and_perks') && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'title', 'role', 'status', 'teamIds', 'departmentIds', 'workspaceIds', 'managerIds', 'primaryManagerId', 'permissions', 'chatModerationScope', 'chatModerationDepartmentIds', 'whatsappPhone', 'updatedAt'])) ||
                 (hasPerk(orgId, 'remove_employees') && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
                 (hasPerk(orgId, 'manage_departments') && incoming().diff(existing()).affectedKeys().hasOnly(['departmentIds', 'updatedAt']))
               )
             ) ||
-            (hasPerk(orgId, 'approve_leave') && incoming().diff(existing()).affectedKeys().hasOnly(['annualLeaveBalance', 'sickLeaveBalance', 'personalLeaveBalance', 'updatedAt']))
+            (hasPerk(orgId, 'approve_leave') && incoming().diff(existing()).affectedKeys().hasOnly(['annualLeaveBalance', 'sickLeaveBalance', 'personalLeaveBalance', 'updatedAt'])) ||
+            (hasActiveOrgAccess(orgId) && existing().userId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['onboardingCompleted', 'updatedAt']))
           );
         allow delete: if false;
       }
@@ -629,7 +642,7 @@ service cloud.firestore {
         allow get: if isValidId(orgId) && isValidId(departmentId) && hasActiveOrgAccess(orgId);
         allow list: if hasActiveOrgAccess(orgId) && resource.data.orgId == orgId;
         allow create: if isValidId(orgId) && isValidId(departmentId) && isValidDepartment(incoming(), orgId, departmentId) && incoming().createdAt == request.time && incoming().updatedAt == request.time && hasPerk(orgId, 'manage_departments');
-        allow update: if isValidId(orgId) && isValidId(departmentId) && isValidDepartment(incoming(), orgId, departmentId) && hasPerk(orgId, 'manage_departments') && incoming().id == existing().id && incoming().orgId == existing().orgId && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'accentColor', 'leadMemberId', 'workspaceId', 'updatedAt']);
+        allow update: if isValidId(orgId) && isValidId(departmentId) && isValidDepartment(incoming(), orgId, departmentId) && hasPerk(orgId, 'manage_departments') && incoming().id == existing().id && incoming().orgId == existing().orgId && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'accentColor', 'leadMemberId', 'workspaceId', 'parentDepartmentId', 'status', 'updatedAt']);
         allow delete: if isValidId(orgId) && isValidId(departmentId) && hasPerk(orgId, 'manage_departments');
       }
 
@@ -767,6 +780,7 @@ service cloud.firestore {
         allow list: if hasActiveOrgAccess(orgId) && resource.data.orgId == orgId;
         allow create: if isValidId(orgId) && isValidId(channelId) && isValidChannel(incoming(), orgId, channelId) && incoming().createdAt == request.time && incoming().updatedAt == request.time && (
           hasPerk(orgId, 'manage_channels') ||
+          hasPerk(orgId, 'manage_departments') ||
           isCreatingOwnOrg(orgId)
         );
         allow update: if isValidId(orgId) && isValidId(channelId) && isValidChannel(incoming(), orgId, channelId) && hasPerk(orgId, 'manage_channels') && incoming().id == existing().id && incoming().orgId == existing().orgId && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'postRoles', 'memberIds', 'updatedAt']);
@@ -776,10 +790,18 @@ service cloud.firestore {
           allow get: if isValidId(orgId) && isValidId(channelId) && isValidId(messageId) && hasActiveOrgAccess(orgId);
           allow list: if hasActiveOrgAccess(orgId) && resource.data.orgId == orgId && resource.data.channelId == channelId;
           allow create: if isValidId(orgId) && isValidId(channelId) && isValidId(messageId) && isValidChannelMessage(incoming(), orgId, channelId, messageId) && incoming().createdAt == request.time && hasActiveOrgAccess(orgId) && (
-            hasPerk(orgId, 'manage_channels') ||
-            (incoming().authorMemberId == getMemberId(orgId) && get(/databases/$(database)/documents/orgs/$(orgId)/channels/$(channelId)).data.kind != 'announcement')
+            isOrgAdmin(orgId) ||
+            (
+              hasPerk(orgId, 'manage_channels') &&
+              'manager' in get(/databases/$(database)/documents/orgs/$(orgId)/channels/$(channelId)).data.postRoles
+            ) ||
+            (
+              incoming().authorMemberId == getMemberId(orgId) &&
+              get(/databases/$(database)/documents/orgs/$(orgId)/channels/$(channelId)).data.kind != 'announcement' &&
+              'employee' in get(/databases/$(database)/documents/orgs/$(orgId)/channels/$(channelId)).data.postRoles
+            )
           );
-          allow update: if isValidId(orgId) && isValidId(channelId) && isValidId(messageId) && isValidChannelMessage(incoming(), orgId, channelId, messageId) && hasPerk(orgId, 'manage_channels') && incoming().createdAt == existing().createdAt && incoming().diff(existing()).affectedKeys().hasOnly(['pinned']);
+          allow update: if isValidId(orgId) && isValidId(channelId) && isValidId(messageId) && isValidChannelMessage(incoming(), orgId, channelId, messageId) && hasPerk(orgId, 'manage_channels') && incoming().createdAt == existing().createdAt && incoming().diff(existing()).affectedKeys().hasOnly(['pinned', 'deleted', 'moderatedBy']);
           allow delete: if false;
         }
       }

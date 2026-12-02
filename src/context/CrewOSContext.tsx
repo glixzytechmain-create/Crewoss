@@ -37,6 +37,7 @@ import type {
   AttendanceSession,
   AuditLog,
   Channel,
+  ChatModerationScope,
   ChecklistItem,
   Department,
   GeofenceZone,
@@ -212,7 +213,20 @@ interface CrewOSContextValue {
 
   // Org, Dynamic Departments, Employee Provisioning & Perks
   updateOrgSettings: (
-    patch: Partial<Pick<Organization, 'name' | 'timezone' | 'locale' | 'workingWeek' | 'requirePinOnClockOut'>>
+    patch: Partial<
+      Pick<
+        Organization,
+        | 'name'
+        | 'timezone'
+        | 'locale'
+        | 'workingWeek'
+        | 'requirePinOnClockOut'
+        | 'gracePeriodMinutes'
+        | 'roundingPolicy'
+        | 'holidays'
+        | 'blackoutDates'
+      >
+    >
   ) => Promise<void>;
   createDepartment: (params: {
     workspaceId: string;
@@ -220,12 +234,16 @@ interface CrewOSContextValue {
     description?: string;
     accentColor: string;
     leadMemberId?: string;
+    parentDepartmentId?: string;
   }) => Promise<void>;
   updateDepartment: (
     departmentId: string,
-    patch: Partial<Pick<Department, 'name' | 'description' | 'accentColor' | 'leadMemberId' | 'workspaceId'>>
+    patch: Partial<
+      Pick<Department, 'name' | 'description' | 'accentColor' | 'leadMemberId' | 'workspaceId' | 'parentDepartmentId' | 'status'>
+    >
   ) => Promise<void>;
   deleteDepartment: (departmentId: string) => Promise<void>;
+  completeMyOnboarding: (params: { phone?: string; emergencyContact: string }) => Promise<{ ok: boolean; error?: string }>;
   createTeam: (name: string, department: string, leadMemberId: string) => Promise<void>;
 
   enrollEmployeeAccount: (params: {
@@ -237,6 +255,8 @@ interface CrewOSContextValue {
     workspaceIds: string[];
     departmentIds: string[];
     permissions: MemberPermission[];
+    chatModerationScope?: ChatModerationScope;
+    chatModerationDepartmentIds?: string[];
     primaryManagerId: string;
   }) => Promise<EnrollEmployeeResult>;
 
@@ -253,6 +273,8 @@ interface CrewOSContextValue {
         | 'managerIds'
         | 'primaryManagerId'
         | 'permissions'
+        | 'chatModerationScope'
+        | 'chatModerationDepartmentIds'
         | 'title'
         | 'whatsappPhone'
       >
@@ -308,6 +330,17 @@ interface CrewOSContextValue {
     sessionId: string,
     patch: Partial<Pick<AttendanceSession, 'status' | 'clockOutAt' | 'breakStartedAt' | 'breakMinutes' | 'overrideReason'>>
   ) => Promise<void>;
+  reviewAttendanceCorrection: (params: {
+    correctionEventId: string;
+    decision: 'approved' | 'rejected';
+    reviewerNote: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  manualAttendanceOverride: (params: {
+    employeeId: string;
+    workspaceId: string;
+    action: 'clock_in' | 'clock_out';
+    reason: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
 
   // Leave & Atomic Ledger Transactions
   submitLeaveRequest: (params: {
@@ -357,13 +390,22 @@ interface CrewOSContextValue {
     verificationComment?: string
   ) => Promise<void>;
 
-  // Channels
+  // Channels & Smart Community Funnel
+  canModerateChannel: (channel: Channel) => boolean;
   createChannel: (params: {
     name: string;
     kind: Channel['kind'];
     description: string;
     scopeId?: string;
+    workspaceId?: string;
   }) => Promise<void>;
+  updateChannelSettings: (
+    channelId: string,
+    patch: Partial<Pick<Channel, 'name' | 'description' | 'postRoles'>>
+  ) => Promise<void>;
+  togglePinMessage: (channelId: string, messageId: string, pinned: boolean) => Promise<void>;
+  moderateDeleteMessage: (channelId: string, messageId: string) => Promise<void>;
+  ensureSmartFunnelChannels: () => Promise<void>;
 
   // Workstation Hub Resources
   createResource: (
@@ -1228,7 +1270,7 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
         updatedAt: ts,
       });
 
-      // 6. Official announcements channel
+      // 6. Official announcements channel + Main Workspace Chat (Smart Funnel)
       batch.set(doc(db, `orgs/${newOrgId}/channels/${channelId}`), {
         id: channelId,
         orgId: newOrgId,
@@ -1236,6 +1278,21 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
         kind: 'announcement',
         description: 'Official organization updates (Admins & delegated leads only).',
         postRoles: ['owner', 'admin', 'manager'],
+        memberIds: [ownerMemberId],
+        createdAt: ts,
+        updatedAt: ts,
+      });
+
+      const firstWsChannelId = makeId('ch');
+      batch.set(doc(db, `orgs/${newOrgId}/channels/${firstWsChannelId}`), {
+        id: firstWsChannelId,
+        orgId: newOrgId,
+        name: `${firstWsCode.toLowerCase()}-main-chat`,
+        kind: 'workspace',
+        scopeId: firstWsId,
+        workspaceId: firstWsId,
+        description: `Main workspace chat for all staff in ${firstWsName} across departments.`,
+        postRoles: ['owner', 'admin', 'manager', 'employee', 'safety_officer'],
         memberIds: [ownerMemberId],
         createdAt: ts,
         updatedAt: ts,
@@ -1503,7 +1560,20 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
   // Org Settings
   const updateOrgSettings = useCallback(
     async (
-      patch: Partial<Pick<Organization, 'name' | 'timezone' | 'locale' | 'workingWeek' | 'requirePinOnClockOut'>>
+      patch: Partial<
+        Pick<
+          Organization,
+          | 'name'
+          | 'timezone'
+          | 'locale'
+          | 'workingWeek'
+          | 'requirePinOnClockOut'
+          | 'gracePeriodMinutes'
+          | 'roundingPolicy'
+          | 'holidays'
+          | 'blackoutDates'
+        >
+      >
     ) => {
       if (!activeOrgId) return;
       const path = `orgs/${activeOrgId}`;
@@ -1534,6 +1604,7 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
       description?: string;
       accentColor: string;
       leadMemberId?: string;
+      parentDepartmentId?: string;
     }) => {
       if (!activeOrgId || !actingMember) return;
       const deptId = makeId('dept');
@@ -1547,10 +1618,27 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
           description: (params.description || '').trim().slice(0, 240),
           accentColor: params.accentColor || '#14b8a6',
           leadMemberId: params.leadMemberId || '',
+          parentDepartmentId: params.parentDepartmentId || '',
+          status: 'active',
           createdBy: actingMember.id,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
+        // Auto-create department-scoped channel in Smart Community Funnel
+        const deptChId = makeId('ch');
+        await setDoc(doc(db, `orgs/${activeOrgId}/channels/${deptChId}`), {
+          id: deptChId,
+          orgId: activeOrgId,
+          name: `${makeSlug(params.name)}-dept`.slice(0, 60),
+          kind: 'department',
+          scopeId: deptId,
+          workspaceId: params.workspaceId,
+          description: `Department-only channel for ${params.name.trim()} staff.`,
+          postRoles: ['owner', 'admin', 'manager', 'employee', 'safety_officer'],
+          memberIds: [actingMember.id],
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        }).catch(() => undefined);
         await writeAuditLog({
           action: 'department.created',
           targetType: 'department',
@@ -1568,7 +1656,9 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
   const updateDepartment = useCallback(
     async (
       departmentId: string,
-      patch: Partial<Pick<Department, 'name' | 'description' | 'accentColor' | 'leadMemberId' | 'workspaceId'>>
+      patch: Partial<
+        Pick<Department, 'name' | 'description' | 'accentColor' | 'leadMemberId' | 'workspaceId' | 'parentDepartmentId' | 'status'>
+      >
     ) => {
       if (!activeOrgId) return;
       const path = `orgs/${activeOrgId}/departments/${departmentId}`;
@@ -1672,6 +1762,8 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
       workspaceIds: string[];
       departmentIds: string[];
       permissions: MemberPermission[];
+      chatModerationScope?: ChatModerationScope;
+      chatModerationDepartmentIds?: string[];
       primaryManagerId: string;
     }): Promise<EnrollEmployeeResult> => {
       if (!activeOrgId || !actingMember || !org) {
@@ -1761,6 +1853,12 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
           managerIds: params.primaryManagerId ? [params.primaryManagerId] : [],
           primaryManagerId: params.primaryManagerId || '',
           permissions: allowedPermissions,
+          ...(allowedPermissions.includes('manage_channels')
+            ? {
+                chatModerationScope: params.chatModerationScope || 'entire_workspace',
+                chatModerationDepartmentIds: params.chatModerationDepartmentIds || [],
+              }
+            : {}),
           annualLeaveBalance: 12,
           sickLeaveBalance: 8,
           personalLeaveBalance: 3,
@@ -1840,6 +1938,8 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
           | 'managerIds'
           | 'primaryManagerId'
           | 'permissions'
+          | 'chatModerationScope'
+          | 'chatModerationDepartmentIds'
           | 'title'
           | 'whatsappPhone'
         >
@@ -2041,6 +2141,21 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
         workspaceName: params.name.trim().slice(0, 120),
         orgName: org.name.slice(0, 120),
         status: 'active',
+        updatedAt: ts,
+      });
+
+      const wsMainChId = makeId('ch');
+      batch.set(doc(db, `orgs/${activeOrgId}/channels/${wsMainChId}`), {
+        id: wsMainChId,
+        orgId: activeOrgId,
+        name: `${params.code.trim().toLowerCase().slice(0, 20)}-main-chat`,
+        kind: 'workspace',
+        scopeId: wsId,
+        workspaceId: wsId,
+        description: `Main workspace chat for all staff in ${params.name.trim()} across departments.`,
+        postRoles: ['owner', 'admin', 'manager', 'employee', 'safety_officer'],
+        memberIds: actingMember ? [actingMember.id] : [],
+        createdAt: ts,
         updatedAt: ts,
       });
 
@@ -2246,6 +2361,193 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
     [activeOrgId]
   );
 
+  // CORE-01: Employee self-onboarding completion (private emergency contact + checklist flag)
+  const completeMyOnboarding = useCallback(
+    async (params: { phone?: string; emergencyContact: string }) => {
+      if (!user || !activeOrgId || !actingMember) {
+        return { ok: false, error: 'Not signed into an active organization.' };
+      }
+      const cleanEmergency = params.emergencyContact.trim().slice(0, 200);
+      if (cleanEmergency.length < 3) {
+        return { ok: false, error: 'Enter a valid emergency contact name and number.' };
+      }
+      try {
+        await setDoc(
+          doc(db, `users/${user.uid}/private/profile`),
+          {
+            uid: user.uid,
+            email: user.email || actingMember.email || 'member@crewos.app',
+            ...(params.phone ? { phone: params.phone.trim().slice(0, 40) } : {}),
+            emergencyContact: cleanEmergency,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+        await updateDoc(doc(db, `orgs/${activeOrgId}/members/${actingMember.id}`), {
+          onboardingCompleted: true,
+          updatedAt: serverTimestamp(),
+        });
+        await writeAuditLog({
+          action: 'member.onboarding_completed',
+          targetType: 'member',
+          targetId: actingMember.id,
+          summary: `${actingMember.displayName} completed onboarding & private emergency contact.`,
+        });
+        pushToast('success', 'Onboarding checklist completed.');
+        return { ok: true };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Failed to save onboarding details.';
+        pushToast('error', msg);
+        return { ok: false, error: msg };
+      }
+    },
+    [user, activeOrgId, actingMember, writeAuditLog, pushToast]
+  );
+
+  // CORE-02: Immutable attendance correction review (creates correcting event, never silent mutation)
+  const reviewAttendanceCorrection = useCallback(
+    async (params: { correctionEventId: string; decision: 'approved' | 'rejected'; reviewerNote: string }) => {
+      if (!activeOrgId || !actingMember) return { ok: false, error: 'No active session.' };
+      if (!isAdmin && !hasPerk('issue_managerkey_pins')) {
+        return { ok: false, error: 'Permission denied: ManagerKey / attendance review perk required.' };
+      }
+      const orig = attendanceEvents.find((e) => e.id === params.correctionEventId);
+      if (!orig) return { ok: false, error: 'Correction request event not found.' };
+      const note = params.reviewerNote.trim();
+      if (note.length < 3) return { ok: false, error: 'Provide a reviewer note/reason (min 3 characters).' };
+
+      const nowIso = new Date().toISOString();
+      const eventId = makeId('ev');
+      try {
+        await setDoc(doc(db, `orgs/${activeOrgId}/attendanceEvents/${eventId}`), {
+          id: eventId,
+          orgId: activeOrgId,
+          sessionId: orig.sessionId || orig.id,
+          employeeId: orig.employeeId,
+          workspaceId: orig.workspaceId,
+          eventType: params.decision === 'approved' ? 'correction_approved' : 'correction_rejected',
+          actorMemberId: actingMember.id,
+          reason: `[Ref:${orig.id}] ${note}`.slice(0, 300),
+          serverTimestampIso: nowIso,
+          createdAt: serverTimestamp(),
+        });
+
+        // If approved and the employee has an open session at that workspace, close it cleanly if requested
+        if (params.decision === 'approved') {
+          const openSess = attendanceSessions.find(
+            (s) => s.employeeId === orig.employeeId && s.workspaceId === orig.workspaceId && s.status !== 'checked_out'
+          );
+          if (openSess) {
+            await updateDoc(doc(db, `orgs/${activeOrgId}/attendanceSessions/${openSess.id}`), {
+              status: 'checked_out',
+              clockOutAt: nowIso,
+              overrideReason: `Correction approved: ${note}`.slice(0, 300),
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
+
+        await writeAuditLog({
+          action: `attendance.correction_${params.decision}`,
+          targetType: 'attendanceEvent',
+          targetId: orig.id,
+          summary: `${actingMember.displayName} ${params.decision} correction ${orig.id}: ${note}`,
+          severity: 'security',
+        });
+        pushToast('success', `Correction ${params.decision}.`);
+        return { ok: true };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Failed to review correction.';
+        pushToast('error', msg);
+        return { ok: false, error: msg };
+      }
+    },
+    [activeOrgId, actingMember, isAdmin, hasPerk, attendanceEvents, attendanceSessions, writeAuditLog, pushToast]
+  );
+
+  // CORE-02: Manual Manager/Admin Attendance Override with mandatory reason & audit log
+  const manualAttendanceOverride = useCallback(
+    async (params: { employeeId: string; workspaceId: string; action: 'clock_in' | 'clock_out'; reason: string }) => {
+      if (!activeOrgId || !actingMember) return { ok: false, error: 'No active session.' };
+      if (!isAdmin && !hasPerk('issue_managerkey_pins')) {
+        return { ok: false, error: 'Permission denied: ManagerKey / override perk required.' };
+      }
+      const cleanReason = params.reason.trim();
+      if (cleanReason.length < 4) {
+        return { ok: false, error: 'Mandatory override reason must be at least 4 characters.' };
+      }
+      const target = members.find((m) => m.id === params.employeeId);
+      if (!target) return { ok: false, error: 'Target member not found.' };
+
+      const nowIso = new Date().toISOString();
+      const openSess = attendanceSessions.find(
+        (s) => s.employeeId === params.employeeId && s.status !== 'checked_out'
+      );
+
+      try {
+        let sessionId = openSess?.id || makeId('sess');
+        if (params.action === 'clock_in') {
+          if (openSess) {
+            return { ok: false, error: `${target.displayName} already has an active attendance session.` };
+          }
+          await setDoc(doc(db, `orgs/${activeOrgId}/attendanceSessions/${sessionId}`), {
+            id: sessionId,
+            orgId: activeOrgId,
+            employeeId: params.employeeId,
+            workspaceId: params.workspaceId,
+            status: 'checked_in',
+            clockInAt: nowIso,
+            breakMinutes: 0,
+            verificationMethod: 'manager_override',
+            verifiedByManagerId: actingMember.id,
+            overrideReason: cleanReason.slice(0, 300),
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          if (!openSess) {
+            return { ok: false, error: `${target.displayName} does not have an active session to clock out.` };
+          }
+          await updateDoc(doc(db, `orgs/${activeOrgId}/attendanceSessions/${openSess.id}`), {
+            status: 'checked_out',
+            clockOutAt: nowIso,
+            overrideReason: cleanReason.slice(0, 300),
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        const eventId = makeId('ev');
+        await setDoc(doc(db, `orgs/${activeOrgId}/attendanceEvents/${eventId}`), {
+          id: eventId,
+          orgId: activeOrgId,
+          sessionId,
+          employeeId: params.employeeId,
+          workspaceId: params.workspaceId,
+          eventType: 'manager_override',
+          actorMemberId: actingMember.id,
+          reason: `[${params.action}] ${cleanReason}`.slice(0, 300),
+          serverTimestampIso: nowIso,
+          createdAt: serverTimestamp(),
+        });
+
+        await writeAuditLog({
+          action: `attendance.manual_override_${params.action}`,
+          targetType: 'attendanceSession',
+          targetId: sessionId,
+          summary: `${actingMember.displayName} manually ${params.action === 'clock_in' ? 'clocked in' : 'clocked out'} ${target.displayName}: ${cleanReason}`,
+          severity: 'security',
+        });
+        pushToast('success', `Manual ${params.action.replace('_', ' ')} recorded for ${target.displayName}.`);
+        return { ok: true };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Manual override failed.';
+        pushToast('error', msg);
+        return { ok: false, error: msg };
+      }
+    },
+    [activeOrgId, actingMember, isAdmin, hasPerk, members, attendanceSessions, writeAuditLog, pushToast]
+  );
+
   // Leave & Atomic Ledger Transaction
   const submitLeaveRequest = useCallback(
     async (params: {
@@ -2258,6 +2560,12 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
     }) => {
       if (!actingMember || !activeOrgId) return { ok: false, error: 'No active member session.' };
       const todayIso = new Date().toISOString().slice(0, 10);
+      const combinedBlackouts = Array.from(
+        new Set([
+          ...(org?.blackoutDates ?? []),
+          ...(org?.holidays ?? []).map((h) => h.date),
+        ])
+      );
       const validation = validateLeaveSubmission({
         employee: actingMember,
         category: params.category,
@@ -2267,6 +2575,7 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
         hours: params.hours,
         existingRequests: leaveRequests,
         existingShifts: shifts,
+        blackoutDates: combinedBlackouts,
         minNoticeDays: params.category === 'annual' ? 1 : 0,
         todayIso,
       });
@@ -2645,9 +2954,59 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
     [activeOrgId, writeAuditLog, pushToast]
   );
 
-  // Scoped Channels
+  // Scoped Channels & Hierarchical Moderation
+  const canModerateChannel = useCallback(
+    (channel: Channel): boolean => {
+      if (!actingMember) return false;
+      if (isAdmin) return true;
+      if (!hasPerk('manage_channels')) return false;
+
+      const scope: ChatModerationScope = actingMember.chatModerationScope || 'entire_workspace';
+      if (scope === 'entire_workspace') {
+        if (channel.kind === 'announcement') return true;
+        const chWsId =
+          channel.workspaceId ||
+          (channel.kind === 'workspace' ? channel.scopeId : undefined) ||
+          (channel.kind === 'department'
+            ? departments.find((d) => d.id === channel.scopeId)?.workspaceId
+            : undefined);
+        return !chWsId || actingMember.workspaceIds.includes(chWsId);
+      }
+
+      if (scope === 'department_hierarchy') {
+        if (channel.kind !== 'department' || !channel.scopeId) return false;
+        const allowed = new Set<string>(actingMember.departmentIds);
+        let added = true;
+        while (added) {
+          added = false;
+          for (const d of departments) {
+            if (d.parentDepartmentId && allowed.has(d.parentDepartmentId) && !allowed.has(d.id)) {
+              allowed.add(d.id);
+              added = true;
+            }
+          }
+        }
+        return allowed.has(channel.scopeId);
+      }
+
+      if (scope === 'custom_departments') {
+        if (channel.kind !== 'department' || !channel.scopeId) return false;
+        return (actingMember.chatModerationDepartmentIds || []).includes(channel.scopeId);
+      }
+
+      return false;
+    },
+    [actingMember, isAdmin, hasPerk, departments]
+  );
+
   const createChannel = useCallback(
-    async (params: { name: string; kind: Channel['kind']; description: string; scopeId?: string }) => {
+    async (params: {
+      name: string;
+      kind: Channel['kind'];
+      description: string;
+      scopeId?: string;
+      workspaceId?: string;
+    }) => {
       if (!actingMember || !activeOrgId) return;
       const chId = makeId('ch');
       const path = `orgs/${activeOrgId}/channels/${chId}`;
@@ -2658,6 +3017,7 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
           name: params.name.trim().toLowerCase().replace(/\s+/g, '-').slice(0, 60),
           kind: params.kind,
           ...(params.scopeId ? { scopeId: params.scopeId } : {}),
+          ...(params.workspaceId ? { workspaceId: params.workspaceId } : {}),
           description: params.description.trim().slice(0, 300),
           postRoles:
             params.kind === 'announcement'
@@ -2680,6 +3040,135 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
     },
     [actingMember, activeOrgId, members, writeAuditLog, pushToast]
   );
+
+  const updateChannelSettings = useCallback(
+    async (
+      channelId: string,
+      patch: Partial<Pick<Channel, 'name' | 'description' | 'postRoles'>>
+    ) => {
+      if (!activeOrgId || !actingMember) return;
+      const ch = channels.find((c) => c.id === channelId);
+      if (!ch || !canModerateChannel(ch)) {
+        pushToast('error', 'You do not have permission to edit settings for this channel.');
+        return;
+      }
+      const path = `orgs/${activeOrgId}/channels/${channelId}`;
+      try {
+        await updateDoc(doc(db, path), {
+          ...(patch.name !== undefined ? { name: patch.name.trim().toLowerCase().replace(/\s+/g, '-').slice(0, 60) } : {}),
+          ...(patch.description !== undefined ? { description: patch.description.trim().slice(0, 300) } : {}),
+          ...(patch.postRoles !== undefined ? { postRoles: patch.postRoles } : {}),
+          updatedAt: serverTimestamp(),
+        });
+        await writeAuditLog({
+          action: 'channel.settings_updated',
+          targetType: 'channel',
+          targetId: channelId,
+          summary: `${actingMember.displayName} updated posting settings on #${ch.name}.`,
+          severity: 'security',
+        });
+        pushToast('success', `Updated settings for #${ch.name}.`);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, path);
+      }
+    },
+    [activeOrgId, actingMember, channels, canModerateChannel, writeAuditLog, pushToast]
+  );
+
+  const togglePinMessage = useCallback(
+    async (channelId: string, messageId: string, pinned: boolean) => {
+      if (!activeOrgId) return;
+      const ch = channels.find((c) => c.id === channelId);
+      if (!ch || !canModerateChannel(ch)) {
+        pushToast('error', 'You do not have moderation scope for this channel.');
+        return;
+      }
+      await updateDoc(doc(db, `orgs/${activeOrgId}/channels/${channelId}/messages/${messageId}`), {
+        pinned,
+      });
+    },
+    [activeOrgId, channels, canModerateChannel, pushToast]
+  );
+
+  const moderateDeleteMessage = useCallback(
+    async (channelId: string, messageId: string) => {
+      if (!activeOrgId || !actingMember) return;
+      const ch = channels.find((c) => c.id === channelId);
+      if (!ch || !canModerateChannel(ch)) {
+        pushToast('error', 'You do not have moderation scope for this channel.');
+        return;
+      }
+      await updateDoc(doc(db, `orgs/${activeOrgId}/channels/${channelId}/messages/${messageId}`), {
+        deleted: true,
+        moderatedBy: actingMember.id,
+      });
+      await writeAuditLog({
+        action: 'channel.message_moderated',
+        targetType: 'channelMessage',
+        targetId: messageId,
+        summary: `${actingMember.displayName} removed a message in #${ch.name}.`,
+        severity: 'warning',
+      });
+      pushToast('info', 'Message removed by moderator.');
+    },
+    [activeOrgId, actingMember, channels, canModerateChannel, writeAuditLog, pushToast]
+  );
+
+  const ensureSmartFunnelChannels = useCallback(async () => {
+    if (!activeOrgId || !actingMember) return;
+    let createdCount = 0;
+    const batch = writeBatch(db);
+    const ts = serverTimestamp();
+
+    for (const ws of workspaces) {
+      const existsWs = channels.some((c) => c.kind === 'workspace' && c.scopeId === ws.id);
+      if (!existsWs) {
+        const chId = makeId('ch');
+        batch.set(doc(db, `orgs/${activeOrgId}/channels/${chId}`), {
+          id: chId,
+          orgId: activeOrgId,
+          name: `${ws.code.toLowerCase()}-main-chat`,
+          kind: 'workspace',
+          scopeId: ws.id,
+          workspaceId: ws.id,
+          description: `Main workspace chat for all staff in ${ws.name} across departments.`,
+          postRoles: ['owner', 'admin', 'manager', 'employee', 'safety_officer'],
+          memberIds: [actingMember.id],
+          createdAt: ts,
+          updatedAt: ts,
+        });
+        createdCount++;
+      }
+    }
+
+    for (const dept of departments) {
+      const existsDept = channels.some((c) => c.kind === 'department' && c.scopeId === dept.id);
+      if (!existsDept) {
+        const chId = makeId('ch');
+        batch.set(doc(db, `orgs/${activeOrgId}/channels/${chId}`), {
+          id: chId,
+          orgId: activeOrgId,
+          name: `${makeSlug(dept.name)}-dept`.slice(0, 60),
+          kind: 'department',
+          scopeId: dept.id,
+          workspaceId: dept.workspaceId,
+          description: `Department-only channel for ${dept.name} staff.`,
+          postRoles: ['owner', 'admin', 'manager', 'employee', 'safety_officer'],
+          memberIds: [actingMember.id],
+          createdAt: ts,
+          updatedAt: ts,
+        });
+        createdCount++;
+      }
+    }
+
+    if (createdCount === 0) {
+      pushToast('info', 'All workspaces and departments already have Smart Funnel channels.');
+      return;
+    }
+    await batch.commit();
+    pushToast('success', `Synced ${createdCount} Smart Funnel channel(s).`);
+  }, [activeOrgId, actingMember, workspaces, departments, channels, pushToast]);
 
   // Workstation Hub Resources
   const createResource = useCallback(
@@ -2811,6 +3300,7 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
     createDepartment,
     updateDepartment,
     deleteDepartment,
+    completeMyOnboarding,
     createTeam,
     enrollEmployeeAccount,
     updateMemberAssignments,
@@ -2824,6 +3314,8 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
     updateManagerKeyRequest,
     createAttendanceSession,
     updateAttendanceSession,
+    reviewAttendanceCorrection,
+    manualAttendanceOverride,
     submitLeaveRequest,
     decideLeaveRequest,
     readPrivateLeaveReason,
@@ -2831,7 +3323,12 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
     updateShiftStatus,
     createTask,
     updateTaskProgress,
+    canModerateChannel,
     createChannel,
+    updateChannelSettings,
+    togglePinMessage,
+    moderateDeleteMessage,
+    ensureSmartFunnelChannels,
     createResource,
     toggleResourceActive,
     reportBrokenResource,

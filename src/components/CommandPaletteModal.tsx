@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import { useEffect } from 'react';
 import { Command } from 'cmdk';
 import { motion, AnimatePresence } from 'motion/react';
 import {

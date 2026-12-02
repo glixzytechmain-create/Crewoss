@@ -23,7 +23,6 @@ import {
   Check,
   Trash2,
   AlertTriangle,
-  Crosshair,
   CheckCircle2,
   ArrowRight,
   Hash,

@@ -1,8 +1,8 @@
-import React from 'react';
 import { motion } from 'motion/react';
-import { Building2, Layers, ArrowRight, LogOut, ShieldCheck, Hash } from 'lucide-react';
-import { useCrewOS } from '../context/CrewOSContext';
-import { MEMBER_PERMISSION_CATALOG } from '../types/crewos';
+import { Building2, Layers, ArrowRight, LogOut, ShieldCheck } from 'lucide-react';
+import { useCrewOS } from '@/context/CrewOSContext';
+import { MEMBER_PERMISSION_CATALOG } from '@/types/crewos';
+import { Logo } from '@/components/ui/Logo';
 
 export function DepartmentSessionGate() {
   const {
@@ -31,109 +31,87 @@ export function DepartmentSessionGate() {
     .slice(0, 6);
 
   return (
-    <div className="min-h-screen crewos-obsidian-bg text-slate-900 dark:text-slate-100 flex flex-col">
-      <header className="w-full max-w-5xl mx-auto px-6 py-5 flex items-center justify-between gap-4">
-        <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-xl bg-teal-500 text-slate-950 flex items-center justify-center font-display font-extrabold text-sm">
-            CO
-          </div>
+    <div className="min-h-screen bg-paper text-ink flex flex-col">
+      <header className="w-full max-w-[1160px] mx-auto px-6 py-5 flex items-center justify-between gap-4 border-b border-rule">
+        <div className="flex items-center gap-3">
+          <Logo />
           <div>
             <p className="font-display font-bold text-sm leading-tight">{org.name}</p>
             {activeWs && (
-              <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+              <p className="text-[11px] font-mono text-muted">
                 {activeWs.name} · ID {activeWs.workspaceCode8 || activeWs.code}
               </p>
             )}
           </div>
         </div>
-
         <button
           type="button"
           onClick={logout}
-          className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-800 text-xs font-semibold hover:bg-slate-200/50 dark:hover:bg-slate-900"
+          className="inline-flex items-center gap-1.5 px-3 py-2 border border-rule bg-paper-2 hover:bg-paper-3 rounded-[var(--radius-sharp)] text-xs font-semibold"
         >
-          <LogOut className="w-4 h-4" />
-          Sign Out
+          <LogOut className="w-3.5 h-3.5" />
+          Sign out
         </button>
       </header>
 
-      <main className="flex-1 w-full max-w-3xl mx-auto px-6 py-10 flex flex-col justify-center space-y-6">
-        <motion.div
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="space-y-2"
-        >
-          <p className="text-xs font-semibold uppercase tracking-wider text-teal-600 dark:text-teal-400">
-            Department-Scoped Session Login
-          </p>
-          <h1 className="text-3xl font-display font-extrabold tracking-tight text-slate-950 dark:text-white">
-            Select your assigned department, {actingMember.displayName}
+      <main className="flex-1 w-full max-w-4xl mx-auto px-6 py-10 space-y-6">
+        <div className="space-y-2">
+          <span className="mono-label text-orange">Delegated Department Session</span>
+          <h1 className="font-display text-3xl font-bold tracking-tight text-ink">
+            Select your department session
           </h1>
-          <p className="text-sm text-slate-600 dark:text-slate-400">
-            Managers operate inside one assigned department per session. Choose the department you are supervising right now.
+          <p className="text-sm text-muted">
+            Signed in as <strong>{actingMember.displayName}</strong>. Choose which assigned department you are managing right now.
           </p>
-        </motion.div>
-
-        {activeWs && (
-          <div className="crewos-surface rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
-            <div className="flex items-center gap-2.5">
-              <Building2 className="w-4 h-4 text-teal-500" />
-              <span className="font-semibold text-slate-900 dark:text-slate-100">{activeWs.name}</span>
-              <span className="font-mono text-slate-500 dark:text-slate-400 inline-flex items-center gap-1">
-                <Hash className="w-3 h-3" />
-                {activeWs.workspaceCode8 || activeWs.code}
-              </span>
-            </div>
-            <div className="flex items-center gap-1.5 text-teal-600 dark:text-teal-400 font-semibold">
-              <ShieldCheck className="w-4 h-4" />
-              {actingMember.permissions.length} Delegated Perk{actingMember.permissions.length === 1 ? '' : 's'} Active
-            </div>
-          </div>
-        )}
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          {assignedDepartments.map((dept) => (
-            <motion.button
-              key={dept.id}
-              type="button"
-              whileHover={{ y: -2 }}
-              whileTap={{ scale: 0.99 }}
-              onClick={() => selectDepartmentSession(dept.id)}
-              className="text-left crewos-surface rounded-2xl p-5 hover:border-teal-500/60 transition-colors flex flex-col justify-between gap-4 min-h-[132px]"
-            >
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex items-center gap-2.5">
-                  <span
-                    className="w-3 h-3 rounded-full shrink-0"
-                    style={{ backgroundColor: dept.accentColor || '#14b8a6' }}
-                  />
-                  <h2 className="font-display font-bold text-lg text-slate-950 dark:text-white">
-                    {dept.name}
-                  </h2>
-                </div>
-                <Layers className="w-4 h-4 text-slate-400 shrink-0" />
-              </div>
-
-              {dept.description && (
-                <p className="text-xs text-slate-600 dark:text-slate-400 line-clamp-2">{dept.description}</p>
-              )}
-
-              <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs font-semibold text-teal-600 dark:text-teal-400">
-                <span>Enter Department Workspace</span>
-                <ArrowRight className="w-4 h-4" />
-              </div>
-            </motion.button>
-          ))}
         </div>
 
-        {grantedPerkLabels.length > 0 && (
-          <div className="text-xs text-slate-500 dark:text-slate-400 pt-2">
-            <span className="font-semibold text-slate-700 dark:text-slate-300">Granted Perks: </span>
-            {grantedPerkLabels.join(' · ')}
-            {actingMember.permissions.length > grantedPerkLabels.length &&
-              ` + ${actingMember.permissions.length - grantedPerkLabels.length} more`}
+        <div className="docket p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex items-center gap-2 font-semibold text-ink">
+            <ShieldCheck className="w-4 h-4 text-orange" />
+            <span>Active Delegated Perks ({actingMember.permissions.length})</span>
           </div>
-        )}
+          <div className="flex flex-wrap gap-1.5">
+            {grantedPerkLabels.map((lbl) => (
+              <span key={lbl} className="px-2 py-0.5 border border-rule bg-paper-2 font-mono text-[11px]">
+                {lbl}
+              </span>
+            ))}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {assignedDepartments.map((dept) => {
+            const ws = workspaces.find((w) => w.id === dept.workspaceId);
+            return (
+              <motion.button
+                key={dept.id}
+                type="button"
+                whileHover={{ y: -2 }}
+                onClick={() => selectDepartmentSession(dept.id)}
+                className="text-left docket p-5 hover:border-orange transition-colors flex flex-col justify-between gap-4 min-h-[132px]"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2">
+                      <Layers className="w-4 h-4 text-orange" />
+                      <span className="font-display text-base font-bold text-ink">{dept.name}</span>
+                    </div>
+                    {dept.description && <p className="text-xs text-muted">{dept.description}</p>}
+                  </div>
+                  <ArrowRight className="w-4 h-4 text-muted shrink-0" />
+                </div>
+                {ws && (
+                  <div className="flex items-center gap-1.5 text-[11px] font-mono text-muted">
+                    <Building2 className="w-3.5 h-3.5" />
+                    <span>
+                      {ws.name} · {ws.workspaceCode8 || ws.code}
+                    </span>
+                  </div>
+                )}
+              </motion.button>
+            );
+          })}
+        </div>
       </main>
     </div>
   );
