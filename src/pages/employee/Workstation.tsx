@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { ExternalLink, Flag, MapPin, Plus, ShieldAlert } from 'lucide-react'
 import { PageHeader, SectionCard } from '@/components/ui/PageHeader'
 import { Tag } from '@/components/ui/StatusDot'
+import { GeofenceMap } from '@/components/product/GeofenceMap'
 import { useCrewOS } from '@/context/CrewOSContext'
 import type { WorkstationResource } from '@/types/crewos'
 
@@ -114,6 +115,15 @@ export default function EmployeeWorkstation() {
                 <span className="text-muted">Operating hours</span>
                 <span className="font-mono text-[12px] text-ink">{activeWorkspace.operatingHours || 'Standard'}</span>
               </div>
+              {primaryZone && (
+                <GeofenceMap
+                  state="inside"
+                  distance={`${primaryZone.radiusMeters} m radius`}
+                  site={activeWorkspace.name}
+                  gateLabel={primaryZone.name || 'Site perimeter'}
+                  className="mt-2 h-[155px]"
+                />
+              )}
             </div>
           ) : (
             <p className="text-[13px] text-muted">No workspace assigned to your profile yet.</p>

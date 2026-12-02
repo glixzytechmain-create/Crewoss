@@ -158,7 +158,7 @@ export default function Shell({ surface }: { surface: Surface }) {
         </div>
 
         <main className="flex-1 overflow-y-auto overflow-x-hidden px-4 py-5 pb-24 sm:px-6 md:px-8 md:py-7 md:pb-8">
-          <div className="mx-auto w-full max-w-[1160px] 2xl:max-w-[1360px]">
+          <div className="mx-auto flex min-h-full w-full max-w-[1160px] flex-col justify-between 2xl:max-w-[1360px]">
             <AnimatePresence mode="wait">
               <motion.div
                 key={loc.pathname}
@@ -170,6 +170,13 @@ export default function Shell({ surface }: { surface: Surface }) {
                 <Outlet />
               </motion.div>
             </AnimatePresence>
+
+            <footer className="mt-8 flex flex-wrap items-center justify-between gap-2 border-t border-rule pt-3 font-mono text-[10px] uppercase tracking-[0.1em] text-muted">
+              <span>CrewOS · {org?.name ?? 'Workspace'}</span>
+              <span>
+                {LABEL[surface]} surface · Tenant-isolated
+              </span>
+            </footer>
           </div>
         </main>
 
