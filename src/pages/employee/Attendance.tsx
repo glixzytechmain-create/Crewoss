@@ -63,6 +63,8 @@ export default function Attendance() {
     shifts,
     attendanceSessions,
     attendanceEvents,
+    persistManagerKeyRequest,
+    updateManagerKeyRequest,
     createAttendanceSession,
     updateAttendanceSession,
     recordAttendanceEvent,
@@ -225,6 +227,24 @@ export default function Attendance() {
         throw new Error(challengeJson.error || 'Failed to issue ManagerKey challenge.')
       }
 
+      await persistManagerKeyRequest({
+        id: challengeJson.challengeId,
+        orgId: org?.id ?? actingMember.orgId,
+        employeeId: actingMember.id,
+        employeeName: actingMember.displayName,
+        workspaceId: activeWorkspace.id,
+        workspaceName: activeWorkspace.name,
+        shiftId: todayShift?.id,
+        intent,
+        primaryManagerId: primaryManager?.id ?? 'manager',
+        backupManagerIds: actingMember.managerIds ?? [],
+        status: 'pending',
+        distanceMeters: geoJson.distanceMeters ?? 0,
+        accuracyMeters,
+        matchedZoneName: geoJson.matchedZoneName,
+        attempts: 0,
+      })
+
       setChallengeId(challengeJson.challengeId)
       setIssuedExpiresAt(challengeJson.expiresAtIso ?? null)
       setAttemptsLeft(3)
@@ -288,6 +308,8 @@ export default function Attendance() {
         setBusy(false)
         return
       }
+
+      await updateManagerKeyRequest(challengeId, { status: 'verified' })
 
       const nowIso = new Date().toISOString()
       if (intent === 'clock_in') {

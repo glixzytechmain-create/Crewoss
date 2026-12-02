@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { addDoc, collection, onSnapshot, query, serverTimestamp, where } from 'firebase/firestore'
-import { Hash, Lock, Pin, Plus, Send, Settings2, Trash2 } from 'lucide-react'
+import { Hash, ListPlus, Lock, Pin, Plus, Send, Settings2, Trash2 } from 'lucide-react'
+import { toast } from 'sonner'
 import { PageHeader } from '@/components/ui/PageHeader'
 import { StatusDot, Tag } from '@/components/ui/StatusDot'
 import { useCrewOS } from '@/context/CrewOSContext'
-import { auth, db } from '@/lib/firebase'
-import type { Channel, ChannelMessage } from '@/types/crewos'
+import { auth, db, getAuthHeader } from '@/lib/firebase'
+import type { Channel, ChannelMessage, Task } from '@/types/crewos'
 import { cn } from '@/lib/utils'
 
 function formatMessageTime(createdAt: unknown): string {
@@ -62,11 +63,14 @@ export default function EmployeeChat() {
     org,
     actingMember,
     isAdmin,
+    hasPerk,
+    members,
     channels,
     departments,
     workspaces,
     canModerateChannel,
     createChannel,
+    createTask,
     updateChannelSettings,
     togglePinMessage,
     moderateDeleteMessage,
@@ -112,6 +116,15 @@ export default function EmployeeChat() {
   const [newKind, setNewKind] = useState<'workspace' | 'department' | 'announcement'>('workspace')
   const [newScopeId, setNewScopeId] = useState('')
   const [newWorkspaceId, setNewWorkspaceId] = useState('')
+  const [taskDraft, setTaskDraft] = useState<{
+    title: string
+    description: string
+    priority: Task['priority']
+    dueDate: string
+    workspaceId: string
+    assigneeMemberId: string
+  } | null>(null)
+  const [draftingTask, setDraftingTask] = useState(false)
   const bottomRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -152,6 +165,55 @@ export default function EmployeeChat() {
     ? canModActive || activeChannel.postRoles.includes(actingMember.role)
     : false
   const pinnedMessages = messages.filter((m) => m.pinned)
+
+  const canDraftTask = isAdmin || actingMember.role === 'manager' || hasPerk('manage_tasks')
+
+  const handleDraftTaskFromMessage = async (bodyText: string) => {
+    setDraftingTask(true)
+    try {
+      const headers = await getAuthHeader()
+      const res = await fetch('/api/ai/chat-to-task', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...headers },
+        body: JSON.stringify({
+          messageBody: bodyText,
+          workspaces: workspaces.map((w) => ({ id: w.id, name: w.name })),
+          members: members.map((m) => ({ id: m.id, displayName: m.displayName, workspaceIds: m.workspaceIds })),
+        }),
+      })
+      const json = await res.json()
+      if (json.draft) {
+        setTaskDraft({
+          title: json.draft.title || bodyText.slice(0, 72),
+          description: json.draft.description || bodyText,
+          priority: (json.draft.priority || 'medium') as Task['priority'],
+          dueDate: json.draft.dueDate || new Date().toISOString().slice(0, 10),
+          workspaceId: json.draft.workspaceId || workspaces[0]?.id || '',
+          assigneeMemberId: json.draft.assigneeMemberId || members[0]?.id || '',
+        })
+      }
+    } catch {
+      toast.error('Unable to draft task from message.')
+    } finally {
+      setDraftingTask(false)
+    }
+  }
+
+  const handleConfirmTaskDraft = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!taskDraft || !taskDraft.title.trim()) return
+    await createTask({
+      title: taskDraft.title.trim(),
+      description: taskDraft.description.trim(),
+      priority: taskDraft.priority,
+      workspaceId: taskDraft.workspaceId || workspaces[0]?.id || '',
+      assigneeMemberId: taskDraft.assigneeMemberId || members[0]?.id || '',
+      dueDate: taskDraft.dueDate,
+      checklistLabels: [],
+    })
+    toast.success('Task created from chat message')
+    setTaskDraft(null)
+  }
 
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -440,24 +502,39 @@ export default function EmployeeChat() {
                         <p className="mt-0.5 text-[13px] leading-relaxed text-ink-2">{m.body}</p>
                       </div>
 
-                      {canModActive && (
+                      {(canModActive || canDraftTask) && (
                         <div className="flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
-                          <button
-                            type="button"
-                            title={m.pinned ? 'Unpin' : 'Pin message'}
-                            onClick={() => void togglePinMessage(activeChannel.id, m.id, !m.pinned)}
-                            className="p-1 text-muted hover:text-orange"
-                          >
-                            <Pin className="size-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            title="Remove message"
-                            onClick={() => void moderateDeleteMessage(activeChannel.id, m.id)}
-                            className="p-1 text-muted hover:text-red"
-                          >
-                            <Trash2 className="size-3.5" />
-                          </button>
+                          {canDraftTask && (
+                            <button
+                              type="button"
+                              title="Draft task from message"
+                              disabled={draftingTask}
+                              onClick={() => void handleDraftTaskFromMessage(m.body)}
+                              className="p-1 text-muted hover:text-ink"
+                            >
+                              <ListPlus className="size-3.5" />
+                            </button>
+                          )}
+                          {canModActive && (
+                            <>
+                              <button
+                                type="button"
+                                title={m.pinned ? 'Unpin' : 'Pin message'}
+                                onClick={() => void togglePinMessage(activeChannel.id, m.id, !m.pinned)}
+                                className="p-1 text-muted hover:text-orange"
+                              >
+                                <Pin className="size-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                title="Remove message"
+                                onClick={() => void moderateDeleteMessage(activeChannel.id, m.id)}
+                                className="p-1 text-muted hover:text-red"
+                              >
+                                <Trash2 className="size-3.5" />
+                              </button>
+                            </>
+                          )}
                         </div>
                       )}
                     </div>
@@ -465,6 +542,51 @@ export default function EmployeeChat() {
                 )}
                 <div ref={bottomRef} />
               </div>
+
+              {taskDraft && (
+                <form
+                  onSubmit={(e) => void handleConfirmTaskDraft(e)}
+                  className="border-t border-orange/30 bg-orange/5 p-3 space-y-2"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-orange">
+                      AI Task Draft (requires confirmation)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setTaskDraft(null)}
+                      className="font-mono text-[10px] uppercase text-muted hover:text-ink"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                  <div className="grid gap-2 sm:grid-cols-3">
+                    <input
+                      type="text"
+                      value={taskDraft.title}
+                      onChange={(e) => setTaskDraft({ ...taskDraft, title: e.target.value })}
+                      className="min-h-[36px] border border-rule bg-white px-2.5 text-[12px] text-ink"
+                    />
+                    <select
+                      value={taskDraft.assigneeMemberId}
+                      onChange={(e) => setTaskDraft({ ...taskDraft, assigneeMemberId: e.target.value })}
+                      className="min-h-[36px] border border-rule bg-white px-2.5 text-[12px] text-ink"
+                    >
+                      {members.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.displayName}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="submit"
+                      className="min-h-[36px] bg-ink px-3 font-mono text-[10px] uppercase tracking-[0.08em] text-paper hover:bg-orange"
+                    >
+                      Confirm &amp; Assign
+                    </button>
+                  </div>
+                </form>
+              )}
 
               {canPostActive ? (
                 <form onSubmit={(e) => void handleSend(e)} className="flex gap-2 border-t border-rule bg-paper-2 p-3">

@@ -1,12 +1,21 @@
 import { useMemo, useState } from 'react'
-import { ExternalLink, Flag, MapPin, ShieldAlert } from 'lucide-react'
+import { ExternalLink, Flag, MapPin, Plus, ShieldAlert } from 'lucide-react'
 import { PageHeader, SectionCard } from '@/components/ui/PageHeader'
 import { Tag } from '@/components/ui/StatusDot'
 import { useCrewOS } from '@/context/CrewOSContext'
+import type { WorkstationResource } from '@/types/crewos'
 
 export default function EmployeeWorkstation() {
-  const { actingMember, workspaces, resources, members, reportBrokenResource } = useCrewOS()
+  const { actingMember, isAdmin, hasPerk, workspaces, resources, members, createResource, reportBrokenResource } =
+    useCrewOS()
   const [reportedId, setReportedId] = useState<string | null>(null)
+  const [showAdd, setShowAdd] = useState(false)
+  const [resTitle, setResTitle] = useState('')
+  const [resType, setResType] = useState<WorkstationResource['resourceType']>('sop')
+  const [resDest, setResDest] = useState('')
+  const resCollection = 'Operations'
+  const [resScope, setResScope] = useState<WorkstationResource['visibilityScope']>('org')
+  const [savingRes, setSavingRes] = useState(false)
 
   const activeWorkspace = useMemo(() => {
     if (!actingMember) return workspaces[0]
@@ -42,6 +51,31 @@ export default function EmployeeWorkstation() {
   const handleReportBroken = async (id: string) => {
     await reportBrokenResource(id)
     setReportedId(id)
+  }
+
+  const canManageHub = isAdmin || actingMember?.role === 'manager' || hasPerk('manage_hub')
+
+  const handleCreateResource = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!resTitle.trim() || !resDest.trim()) return
+    setSavingRes(true)
+    try {
+      await createResource({
+        title: resTitle.trim(),
+        resourceType: resType,
+        destination: resDest.trim(),
+        collectionName: resCollection.trim() || 'General',
+        visibilityScope: resScope,
+        visibilityTargets: resScope === 'workspace' && activeWorkspace ? [activeWorkspace.id] : [],
+        pinned: false,
+        active: true,
+      })
+      setResTitle('')
+      setResDest('')
+      setShowAdd(false)
+    } finally {
+      setSavingRes(false)
+    }
   }
 
   if (!actingMember) return null
@@ -108,7 +142,64 @@ export default function EmployeeWorkstation() {
         </SectionCard>
       </div>
 
-      <SectionCard title="Workstation Hub" eyebrow="SOPs, links & forms">
+      <SectionCard
+        title="Workstation Hub"
+        eyebrow="SOPs, links & forms"
+        action={
+          canManageHub ? (
+            <button
+              type="button"
+              onClick={() => setShowAdd((v) => !v)}
+              className="inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-[0.08em] text-orange hover:underline"
+            >
+              <Plus className="size-3" /> Add resource
+            </button>
+          ) : undefined
+        }
+      >
+        {showAdd && canManageHub && (
+          <form onSubmit={(e) => void handleCreateResource(e)} className="mb-4 grid gap-2.5 border border-rule bg-paper-2 p-3 sm:grid-cols-2 lg:grid-cols-5">
+            <input
+              type="text"
+              value={resTitle}
+              onChange={(e) => setResTitle(e.target.value)}
+              placeholder="Title (e.g. Opening Checklist)"
+              className="min-h-[38px] border border-rule bg-white px-2.5 text-[13px] text-ink"
+            />
+            <select
+              value={resType}
+              onChange={(e) => setResType(e.target.value as WorkstationResource['resourceType'])}
+              className="min-h-[38px] border border-rule bg-white px-2.5 text-[13px] text-ink"
+            >
+              <option value="sop">SOP</option>
+              <option value="link">Link</option>
+              <option value="form">Form</option>
+              <option value="contact">Contact</option>
+            </select>
+            <input
+              type="text"
+              value={resDest}
+              onChange={(e) => setResDest(e.target.value)}
+              placeholder="URL or destination"
+              className="min-h-[38px] border border-rule bg-white px-2.5 text-[13px] text-ink"
+            />
+            <select
+              value={resScope}
+              onChange={(e) => setResScope(e.target.value as WorkstationResource['visibilityScope'])}
+              className="min-h-[38px] border border-rule bg-white px-2.5 text-[13px] text-ink"
+            >
+              <option value="org">Org-wide</option>
+              <option value="workspace">Current Workspace</option>
+            </select>
+            <button
+              type="submit"
+              disabled={savingRes || !resTitle.trim() || !resDest.trim()}
+              className="min-h-[38px] bg-ink px-3 font-mono text-[10px] uppercase tracking-[0.08em] text-paper hover:bg-orange disabled:opacity-50"
+            >
+              {savingRes ? 'Saving…' : 'Publish'}
+            </button>
+          </form>
+        )}
         {visibleResources.length === 0 ? (
           <p className="py-6 text-center text-[13px] text-muted">
             No workstation resources published for your role or site yet.
