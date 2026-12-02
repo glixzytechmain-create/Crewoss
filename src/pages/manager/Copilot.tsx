@@ -1,97 +1,121 @@
-import { useState } from 'react'
-import { ArrowUpRight, Loader2, Lock, Send, Sparkles } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { ArrowUpRight, Loader2, Lock, RefreshCw, Send, Sparkles } from 'lucide-react'
 import { PageHeader, SectionCard } from '@/components/ui/PageHeader'
 import { StatusDot, Tag } from '@/components/ui/StatusDot'
-import { CopilotBrief } from '@/components/product/CopilotBrief'
+import { useCrewOS } from '@/context/CrewOSContext'
+import { getAuthHeader } from '@/lib/firebase'
+import type { ShiftBriefResponse } from '@/types/crewos'
 
 const SUGGESTIONS = [
-  'Who is late today?',
-  'What is our coverage?',
-  'Any check-in anomalies?',
+  'Who is late or missing today?',
+  'What is our shift coverage?',
+  'Any geofence denials today?',
   'Any pending approvals?',
-  'Who is on the Harbour site?',
+  'What tasks are open?',
 ]
 
-type Line = { text: string; source: string; refs: string }
-
-const ANSWERS: Record<string, Line[]> = {
-  'Who is late today?': [
-    {
-      text: 'Priya Shah (Prep cook, Downtown) is late and checked in at 08:19 (19 min after 08:00 shift start).',
-      source: 'Attendance',
-      refs: 'ATT-1073',
-    },
-    {
-      text: 'Mia Novak (Host, Riverside) is late and checked in at 08:21 (21 min late after 2 failed PINs).',
-      source: 'Attendance',
-      refs: 'ATT-1135',
-    },
-  ],
-  'What is our coverage?': [
-    {
-      text: 'Weighted coverage is 93% across 2 sites. Front of house is short one for the 08:00.',
-      source: 'Roster',
-      refs: 'SHIFT-0800-FOH',
-    },
-    {
-      text: 'Riverside is fully covered for the morning shift. Evening shift (12:00) has 2 scheduled.',
-      source: 'Roster',
-      refs: 'SHIFT-1200-REV',
-    },
-  ],
-  'Any check-in anomalies?': [
-    {
-      text: 'Marco Torres (Downtown) has not checked in 24 min after shift start. ManagerKey issued at 07:57 is still unused.',
-      source: 'Anomaly Detection',
-      refs: 'ATT-1101 · KEY-4412',
-    },
-    {
-      text: 'Mia Novak had two failed PIN attempts from 1.4 km outside the geofence before succeeding inside.',
-      source: 'Anomaly Detection',
-      refs: 'ATT-1135 · KEY-4419',
-    },
-  ],
-  'Any pending approvals?': [
-    {
-      text: '3 requests waiting: Sofia Marino (leave, 2 days), Noah Bennett (swap, 6h), Priya Shah (half day, 3h).',
-      source: 'Leave',
-      refs: 'LV-241 · LV-238 · LV-236',
-    },
-  ],
-  'Who is on the Harbour site?': [
-    {
-      text: 'I found no records for Harbour. It is a draft site with zero rostered crew and no attendance events. Nothing to report.',
-      source: 'Org',
-      refs: 'SITE-HARBOUR',
-    },
-  ],
-  default: [
-    {
-      text: 'I can only answer from records you are authorized to see. Try one of the suggested questions about attendance, coverage, anomalies or approvals.',
-      source: 'Policy',
-      refs: 'RBAC-SCOPED',
-    },
-  ],
+interface AskCrewResult {
+  intent: string
+  answer: string
+  evidenceRefs: string[]
+  mode?: string
 }
 
 export default function Copilot() {
+  const { members, workspaces, shifts, attendanceSessions, attendanceEvents, leaveRequests, tasks } = useCrewOS()
+
   const [input, setInput] = useState('')
   const [asked, setAsked] = useState<string | null>(null)
-  const [loading, setLoading] = useState(false)
+  const [asking, setAsking] = useState(false)
+  const [askResult, setAskResult] = useState<AskCrewResult | null>(null)
+  const [brief, setBrief] = useState<ShiftBriefResponse | null>(null)
+  const [briefLoading, setBriefLoading] = useState(false)
 
-  function ask(q: string) {
+  const today = new Date().toISOString().slice(0, 10)
+  const memberMap = useMemo(() => new Map(members.map((m) => [m.id, m])), [members])
+
+  const evidence = useMemo(() => {
+    const todayShifts = shifts.filter((s) => s.date === today && s.status !== 'cancelled')
+    const activeEmpIds = new Set(
+      attendanceSessions
+        .filter((s) => s.status === 'checked_in' || s.status === 'on_break')
+        .map((s) => s.employeeId),
+    )
+    const missingStaff = todayShifts
+      .filter((s) => s.assignedMemberId && !activeEmpIds.has(s.assignedMemberId))
+      .map((s) => memberMap.get(s.assignedMemberId!)?.displayName ?? 'Assigned Crew')
+    const onLeaveStaff = leaveRequests
+      .filter((l) => l.status === 'approved' && l.startDate <= today && l.endDate >= today)
+      .map((l) => l.employeeName)
+    const openTasksList = tasks
+      .filter((t) => t.status === 'open' || t.status === 'in_progress' || t.status === 'rework')
+      .map((t) => ({
+        title: t.title,
+        priority: t.priority,
+        assigneeName: memberMap.get(t.assigneeMemberId)?.displayName ?? 'Unassigned',
+      }))
+    const geofenceDenials = attendanceEvents.filter((e) => e.eventType === 'geofence_denied').length
+    const pendingLeaveCount = leaveRequests.filter((l) => l.status === 'pending').length
+
+    return {
+      scopeLabel: workspaces.map((w) => w.name).join(', ') || 'All Workspaces',
+      date: today,
+      counts: {
+        scheduled: todayShifts.length,
+        checkedIn: activeEmpIds.size,
+        onLeave: onLeaveStaff.length,
+        missingOrLate: missingStaff.length,
+        openTasks: openTasksList.length,
+        pendingLeave: pendingLeaveCount,
+      },
+      missingStaff,
+      onLeaveStaff,
+      openTasks: openTasksList,
+      geofenceDenials,
+    }
+  }, [shifts, attendanceSessions, leaveRequests, tasks, attendanceEvents, workspaces, memberMap, today])
+
+  async function ask(q: string) {
     const trimmed = q.trim()
     if (!trimmed) return
     setInput(trimmed)
-    setLoading(true)
-    setAsked(null)
-    setTimeout(() => {
-      setAsked(trimmed)
-      setLoading(false)
-    }, 700)
+    setAsking(true)
+    setAsked(trimmed)
+    try {
+      const headers = await getAuthHeader()
+      const res = await fetch('/api/ai/ask-crew', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...headers },
+        body: JSON.stringify({ question: trimmed, evidence }),
+      })
+      const json = await res.json()
+      setAskResult(json)
+    } catch {
+      setAskResult({
+        intent: 'error',
+        answer: 'Unable to reach Crew Copilot right now.',
+        evidenceRefs: [],
+      })
+    } finally {
+      setAsking(false)
+    }
   }
 
-  const lines = asked ? ANSWERS[asked] ?? ANSWERS.default : null
+  async function generateBrief() {
+    setBriefLoading(true)
+    try {
+      const headers = await getAuthHeader()
+      const res = await fetch('/api/ai/shift-brief', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...headers },
+        body: JSON.stringify(evidence),
+      })
+      const json = (await res.json()) as ShiftBriefResponse
+      setBrief(json)
+    } finally {
+      setBriefLoading(false)
+    }
+  }
 
   return (
     <div className="space-y-5">
@@ -101,7 +125,7 @@ export default function Copilot() {
         meta="Grounded in authorized records only · chat is never used as input"
         actions={
           <Tag tone="green">
-            <StatusDot tone="green" pulse /> Live
+            <StatusDot tone="green" pulse /> Grounded
           </Tag>
         }
       />
@@ -117,7 +141,7 @@ export default function Copilot() {
             <form
               onSubmit={(e) => {
                 e.preventDefault()
-                ask(input)
+                void ask(input)
               }}
               className="mt-3 flex gap-2"
             >
@@ -125,12 +149,12 @@ export default function Copilot() {
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 placeholder="Ask about today's shift, anomalies or leave…"
-                className="h-11 flex-1 border border-paper/20 bg-transparent px-3 text-sm text-paper placeholder:text-paper/40 outline-none focus:border-orange"
+                className="h-11 flex-1 border border-paper/20 bg-transparent px-3 text-sm text-paper outline-none placeholder:text-paper/40 focus:border-orange"
               />
               <button
                 type="submit"
                 aria-label="Ask Copilot"
-                className="flex size-11 items-center justify-center bg-orange text-white transition-colors hover:bg-orange-2 active:translate-y-px"
+                className="flex size-11 items-center justify-center bg-orange text-white transition-colors hover:bg-orange-2"
               >
                 <Send className="size-4" />
               </button>
@@ -141,7 +165,7 @@ export default function Copilot() {
                 <button
                   key={s}
                   type="button"
-                  onClick={() => ask(s)}
+                  onClick={() => void ask(s)}
                   className="border border-paper/20 px-2.5 py-1 font-mono text-[10px] text-paper/70 transition-colors hover:border-paper/50 hover:text-paper"
                 >
                   {s}
@@ -150,7 +174,7 @@ export default function Copilot() {
             </div>
           </div>
 
-          {loading && (
+          {asking && (
             <div className="flex items-center justify-center gap-2 border border-rule bg-paper p-6">
               <Loader2 className="size-4 animate-spin text-orange" />
               <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-muted">
@@ -159,33 +183,45 @@ export default function Copilot() {
             </div>
           )}
 
-          {asked && lines && !loading && (
-            <SectionCard title={`Answer · ${asked}`} bodyClassName="divide-y divide-rule">
-              {lines.map((l, i) => (
-                <div key={i} className="px-4 py-3">
-                  <p className="text-[13px] leading-relaxed text-ink-2">{l.text}</p>
-                  <div className="mt-2 flex items-center gap-2">
-                    <span className="inline-flex border border-rule-2 px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-[0.12em] text-muted">
-                      {l.source}
-                    </span>
-                    <span className="font-mono text-[9px] tracking-[0.04em] text-muted">{l.refs}</span>
-                  </div>
-                </div>
-              ))}
+          {asked && askResult && !asking && (
+            <SectionCard title={`Answer · ${asked}`} bodyClassName="p-4 space-y-2">
+              <p className="text-[13px] leading-relaxed text-ink-2">{askResult.answer}</p>
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <span className="inline-flex border border-rule-2 px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-[0.12em] text-muted">
+                  {askResult.intent.replace(/_/g, ' ')}
+                </span>
+                {askResult.evidenceRefs?.map((ref) => (
+                  <span key={ref} className="font-mono text-[9px] tracking-[0.04em] text-muted">
+                    {ref}
+                  </span>
+                ))}
+              </div>
             </SectionCard>
           )}
 
           <p className="flex items-start gap-2 text-[11px] leading-relaxed text-muted">
             <ArrowUpRight className="mt-0.5 size-3.5 shrink-0 text-orange" />
-            Crew Copilot only reads attendance, roster and leave records for your sites. Crew chat is never fed
+            Crew Copilot only reads attendance, roster, task, and leave records for your sites. Crew chat is never fed
             into the model, eliminating prompt-injection risks.
           </p>
 
           <SectionCard title="Grounded sources" bodyClassName="divide-y divide-rule">
             {[
-              { name: 'Attendance', detail: 'Signed check-in events & ManagerKeys', value: '14 today' },
-              { name: 'Roster', detail: 'Shifts and coverage percentages', value: '4 shifts' },
-              { name: 'Leave', detail: 'Requests and balances', value: '3 open' },
+              {
+                name: 'Attendance',
+                detail: 'Signed sessions & geofence events',
+                value: `${evidence.counts.checkedIn} active`,
+              },
+              {
+                name: 'Roster',
+                detail: 'Shifts scheduled today',
+                value: `${evidence.counts.scheduled} shifts`,
+              },
+              {
+                name: 'Leave & Tasks',
+                detail: 'Open tasks and pending requests',
+                value: `${evidence.counts.openTasks} tasks · ${evidence.counts.pendingLeave} leave`,
+              },
             ].map((s) => (
               <div key={s.name} className="flex items-center gap-3 px-4 py-3">
                 <StatusDot tone="green" />
@@ -202,7 +238,70 @@ export default function Copilot() {
           </SectionCard>
         </div>
 
-        <CopilotBrief />
+        <div className="docket overflow-hidden">
+          <div className="flex items-center justify-between border-b border-rule px-4 py-3">
+            <div>
+              <div className="mono-label">Daily Shift Brief</div>
+              <div className="text-[12px] text-muted">{evidence.scopeLabel}</div>
+            </div>
+            <button
+              type="button"
+              disabled={briefLoading}
+              onClick={() => void generateBrief()}
+              className="inline-flex min-h-[36px] items-center gap-1.5 bg-ink px-3 font-mono text-[10px] uppercase tracking-[0.1em] text-paper hover:bg-orange disabled:opacity-50"
+            >
+              <RefreshCw className={briefLoading ? 'size-3 animate-spin' : 'size-3'} />
+              {briefLoading ? 'Generating…' : brief ? 'Refresh brief' : 'Generate brief'}
+            </button>
+          </div>
+
+          {brief ? (
+            <div className="space-y-4 p-5">
+              <div className="flex items-center justify-between">
+                <Tag tone={brief.mode === 'gemini' ? 'green' : 'amber'}>
+                  {brief.mode === 'gemini' ? 'Gemini grounded' : 'Deterministic stats'}
+                </Tag>
+                <span className="font-mono text-[10px] text-muted">{today}</span>
+              </div>
+              <p className="text-[14px] leading-relaxed text-ink">{brief.summary}</p>
+              <div className="grid grid-cols-2 gap-px border border-rule bg-rule sm:grid-cols-3">
+                {[
+                  ['Scheduled', brief.workforceStatus.scheduled],
+                  ['Checked in', brief.workforceStatus.checkedIn],
+                  ['Missing/Late', brief.workforceStatus.missingOrLate],
+                  ['On leave', brief.workforceStatus.onLeave],
+                  ['Open tasks', brief.workforceStatus.openTasks],
+                ].map(([label, val]) => (
+                  <div key={String(label)} className="bg-white p-3">
+                    <div className="mono-label !text-[9px]">{label}</div>
+                    <div className="mt-0.5 font-mono text-base font-bold text-ink">{val}</div>
+                  </div>
+                ))}
+              </div>
+              {brief.suggestedActions?.length > 0 && (
+                <div>
+                  <div className="mono-label mb-2">Suggested actions (requires human confirmation)</div>
+                  <ul className="space-y-1.5 text-[13px] text-ink-2">
+                    {brief.suggestedActions.map((act, i) => (
+                      <li key={i} className="border border-rule bg-paper-2 px-3 py-2">
+                        <div className="font-medium text-ink">{act.title}</div>
+                        <div className="text-[12px] text-muted">{act.detail}</div>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="px-6 py-14 text-center">
+              <Sparkles className="mx-auto size-6 text-muted" />
+              <p className="mt-3 text-[13px] text-muted">
+                Click &ldquo;Generate brief&rdquo; to compile a grounded operational snapshot from live Firestore
+                records.
+              </p>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   )

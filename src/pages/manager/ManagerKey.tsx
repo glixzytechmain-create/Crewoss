@@ -1,159 +1,172 @@
-import { useEffect, useState } from 'react'
-import { KeyRound, RefreshCw, ShieldCheck, Users } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import { KeyRound, RefreshCw, ShieldCheck } from 'lucide-react'
+import { toast } from 'sonner'
 import { PageHeader, SectionCard } from '@/components/ui/PageHeader'
 import { StatusDot, Tag } from '@/components/ui/StatusDot'
-import { CREW } from '@/lib/data'
+import { useCrewOS } from '@/context/CrewOSContext'
+import { getAuthHeader } from '@/lib/firebase'
 import { cn } from '@/lib/utils'
-import { toast } from 'sonner'
 
-const SITES = ['Downtown', 'Riverside']
-
-type BatchKey = {
-  id: string
-  name: string
-  role: string
-  code: string
-  expires: string
+interface IssuedPinState {
+  challengeId: string
+  employeeName: string
+  workspaceName: string
+  intent: 'clock_in' | 'clock_out'
+  pin: string
+  expiresAtMs: number
 }
 
 export default function ManagerKeyPage() {
-  const [employee, setEmployee] = useState(CREW[0].name)
-  const [site, setSite] = useState(SITES[0])
-  const [code, setCode] = useState<string | null>(null)
-  const [secs, setSecs] = useState(60)
-  const [batchKeys, setBatchKeys] = useState<BatchKey[] | null>(null)
+  const { org, actingMember, members, managerKeyRequests, updateManagerKeyRequest } = useCrewOS()
+
+  const [issued, setIssued] = useState<IssuedPinState | null>(null)
+  const [secsLeft, setSecsLeft] = useState(0)
+  const [issuingId, setIssuingId] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  const pendingChallenges = useMemo(
+    () => managerKeyRequests.filter((r) => r.status === 'pending' || r.status === 'pin_issued'),
+    [managerKeyRequests],
+  )
+
+  const eligibleManagerIds = useMemo(
+    () =>
+      members
+        .filter((m) => m.role === 'owner' || m.role === 'admin' || m.role === 'manager')
+        .map((m) => m.id),
+    [members],
+  )
 
   useEffect(() => {
-    if (!code) return
-    setSecs(60)
-    const id = window.setInterval(() => {
-      setSecs((s) => {
-        if (s <= 1) {
-          window.clearInterval(id)
-          return 0
-        }
-        return s - 1
-      })
-    }, 1000)
+    if (!issued) {
+      setSecsLeft(0)
+      return
+    }
+    const update = () => {
+      const remaining = Math.max(0, Math.ceil((issued.expiresAtMs - Date.now()) / 1000))
+      setSecsLeft(remaining)
+    }
+    update()
+    const id = window.setInterval(update, 1000)
     return () => window.clearInterval(id)
-  }, [code])
+  }, [issued])
 
-  const expired = code !== null && secs === 0
-  const pct = (secs / 60) * 100
-  const fmt = (n: number) =>
-    `${String(Math.floor(n / 60)).padStart(2, '0')}:${String(n % 60).padStart(2, '0')}`
-
-  function generate() {
-    const digits = Array.from({ length: 6 }, () => Math.floor(Math.random() * 10)).join('')
-    setCode(`${digits.slice(0, 3)} ${digits.slice(3)}`)
-    toast.success('ManagerKey issued', {
-      description: `${employee} · ${site} · 60-second window`,
-    })
-  }
-
-  function generateBatch() {
-    const siteCrew = CREW.filter((c) => c.site === site)
-    const list: BatchKey[] = siteCrew.map((c) => {
-      const d = Array.from({ length: 6 }, () => Math.floor(Math.random() * 10)).join('')
-      return {
-        id: c.id,
-        name: c.name,
-        role: c.role,
-        code: `${d.slice(0, 3)} ${d.slice(3)}`,
-        expires: '00:59',
+  const handleIssuePin = async (reqId: string) => {
+    if (!org || !actingMember) return
+    setIssuingId(reqId)
+    setError(null)
+    try {
+      const headers = await getAuthHeader()
+      const res = await fetch('/api/managerkey/issue-pin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...headers },
+        body: JSON.stringify({
+          challengeId: reqId,
+          orgId: org.id,
+          actingManagerId: actingMember.id,
+          currentEligibleManagerIds: eligibleManagerIds,
+        }),
+      })
+      const json = await res.json()
+      if (!res.ok) {
+        throw new Error(json.error || 'Failed to issue ManagerKey PIN.')
       }
-    })
-    setBatchKeys(list)
-    toast.success(`Issued ${list.length} keys for ${site}`, {
-      description: 'Batch window active for 60 seconds',
-    })
+
+      const challenge = managerKeyRequests.find((r) => r.id === reqId)
+      const expiresAtMs = json.expiresAtIso ? new Date(json.expiresAtIso).getTime() : Date.now() + 60_000
+
+      await updateManagerKeyRequest(reqId, {
+        status: 'pin_issued',
+        expiresAtIso: json.expiresAtIso,
+      })
+
+      setIssued({
+        challengeId: reqId,
+        employeeName: challenge?.employeeName ?? 'Crew Member',
+        workspaceName: challenge?.workspaceName ?? 'Workspace',
+        intent: challenge?.intent ?? 'clock_in',
+        pin: String(json.pin),
+        expiresAtMs,
+      })
+
+      toast.success('ManagerKey issued', {
+        description: `${challenge?.employeeName ?? 'Crew'} · 60-second single-use window`,
+      })
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to issue ManagerKey.'
+      setError(msg)
+      toast.error(msg)
+    } finally {
+      setIssuingId(null)
+    }
   }
+
+  if (!actingMember) return null
+
+  const expired = issued !== null && secsLeft === 0
+  const pct = issued ? Math.min(100, (secsLeft / 60) * 100) : 0
+  const formattedCode = issued ? `${issued.pin.slice(0, 3)} ${issued.pin.slice(3)}` : ''
+  const fmtSecs = (n: number) => `${String(Math.floor(n / 60)).padStart(2, '0')}:${String(n % 60).padStart(2, '0')}`
 
   return (
     <div className="space-y-5">
       <PageHeader
         eyebrow="ManagerKey"
         title="Issue a key"
-        meta="Single use · expires in 60 seconds · signed by you"
+        meta="Single use · expires in 60 seconds · server-verified GPS gate"
         actions={
           <Tag tone="orange">
-            <StatusDot tone="orange" pulse /> Issuing as J. Ruiz
+            <StatusDot tone="orange" pulse /> Issuing as {actingMember.displayName}
           </Tag>
         }
       />
 
+      {error && <div className="border border-red/30 bg-red/5 px-4 py-3 text-[13px] text-red">{error}</div>}
+
       <div className="grid items-start gap-5 lg:grid-cols-[1fr_1fr]">
-        <SectionCard title="New key" bodyClassName="p-5">
-          <div className="space-y-4">
-            <div>
-              <label className="mono-label mb-1.5 block" htmlFor="employee">
-                Employee
-              </label>
-              <select
-                id="employee"
-                value={employee}
-                onChange={(e) => setEmployee(e.target.value)}
-                className="h-10 w-full border border-rule bg-white px-3 text-[13px] text-ink outline-none focus:border-ink"
-              >
-                {CREW.map((c) => (
-                  <option key={c.id} value={c.name}>
-                    {c.name} · {c.role}
-                  </option>
-                ))}
-              </select>
+        <SectionCard title="Gate requests waiting" eyebrow={`${pendingChallenges.length} active`}>
+          {pendingChallenges.length === 0 ? (
+            <div className="py-10 text-center">
+              <KeyRound className="mx-auto size-6 text-muted" />
+              <p className="mt-3 text-[13px] text-muted">
+                No crew members are currently waiting at the GPS gate. When someone verifies their location on
+                Attendance, their request will appear here.
+              </p>
             </div>
+          ) : (
+            <ul className="divide-y divide-rule">
+              {pendingChallenges.map((req) => (
+                <li key={req.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                  <div>
+                    <div className="text-[14px] font-medium text-ink">{req.employeeName}</div>
+                    <div className="font-mono text-[11px] text-muted">
+                      {req.workspaceName} · {req.intent.replace('_', ' ')} · {Math.round(req.distanceMeters)}m from zone
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={issuingId === req.id}
+                    onClick={() => void handleIssuePin(req.id)}
+                    className="inline-flex min-h-[38px] items-center gap-1.5 bg-ink px-3.5 font-mono text-[10px] uppercase tracking-[0.1em] text-paper hover:bg-orange disabled:opacity-50"
+                  >
+                    <KeyRound className="size-3.5" />
+                    {issuingId === req.id ? 'Issuing…' : req.status === 'pin_issued' ? 'Reissue PIN' : 'Issue 60s PIN'}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
 
-            <div>
-              <label className="mono-label mb-1.5 block" htmlFor="site">
-                Site
-              </label>
-              <select
-                id="site"
-                value={site}
-                onChange={(e) => setSite(e.target.value)}
-                className="h-10 w-full border border-rule bg-white px-3 text-[13px] text-ink outline-none focus:border-ink"
-              >
-                {SITES.map((s) => (
-                  <option key={s}>{s}</option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <span className="mono-label mb-1.5 block">Shift</span>
-              <div className="border border-rule bg-paper-2 px-3 py-2 font-mono text-[11px] text-muted">
-                08:00–16:00 · line cook
-              </div>
-            </div>
-
-            <div className="flex flex-col gap-2.5">
-              <button
-                type="button"
-                onClick={generate}
-                className="inline-flex h-11 w-full items-center justify-center gap-2 bg-ink text-sm font-medium text-paper transition-colors hover:bg-orange active:translate-y-px"
-              >
-                <KeyRound className="size-4" /> Generate one-time key
-              </button>
-              <button
-                type="button"
-                onClick={generateBatch}
-                className="inline-flex h-10 w-full items-center justify-center gap-2 border border-rule-2 bg-white text-sm font-medium text-ink transition-colors hover:border-ink active:translate-y-px"
-              >
-                <Users className="size-4 text-orange" /> Issue batch for whole shift ({site})
-              </button>
-            </div>
-
-            <p className="flex items-start gap-2 text-[11px] leading-relaxed text-muted">
-              <ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-orange" />
-              Every key is written to the audit log with your name. Single-use and time-bound.
-            </p>
-          </div>
+          <p className="mt-4 flex items-start gap-2 border-t border-rule pt-3 text-[11px] leading-relaxed text-muted">
+            <ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-orange" />
+            PINs are generated in-memory on the server, never logged, and bound to a verified geofence token.
+          </p>
         </SectionCard>
 
         <div className="docket overflow-hidden">
           <div className="flex items-center justify-between border-b border-rule px-4 py-2.5">
             <span className="mono-label !text-ink">Live key</span>
-            {code && (
+            {issued && (
               <span
                 className={cn(
                   'flex items-center gap-1.5 font-mono text-[9px] uppercase tracking-[0.12em]',
@@ -161,12 +174,12 @@ export default function ManagerKeyPage() {
                 )}
               >
                 <StatusDot tone={expired ? 'red' : 'orange'} pulse={!expired} />
-                {expired ? 'Expired' : 'Unused'}
+                {expired ? 'Expired' : 'Active'}
               </span>
             )}
           </div>
 
-          {code ? (
+          {issued ? (
             <>
               <div className="p-5">
                 <div className="flex items-end justify-between">
@@ -178,13 +191,13 @@ export default function ManagerKeyPage() {
                         expired ? 'text-muted line-through' : 'text-ink',
                       )}
                     >
-                      {code}
+                      {formattedCode}
                     </div>
                   </div>
                   <div className="text-right">
                     <div className="mono-label">Expires in</div>
                     <div className={cn('mt-1 font-mono text-lg font-medium', expired ? 'text-red' : 'text-orange-2')}>
-                      {fmt(secs)}
+                      {fmtSecs(secsLeft)}
                     </div>
                   </div>
                 </div>
@@ -197,19 +210,22 @@ export default function ManagerKeyPage() {
                 </div>
 
                 <div className="mt-3 flex items-center justify-between font-mono text-[10px] text-muted">
-                  <span>{employee} · {site}</span>
-                  <span>1 use</span>
+                  <span>
+                    {issued.employeeName} · {issued.workspaceName}
+                  </span>
+                  <span>{issued.intent.replace('_', ' ')}</span>
                 </div>
               </div>
 
               <div className="flex items-center justify-between border-t border-rule px-4 py-3">
                 <span className="font-mono text-[9px] uppercase tracking-[0.1em] text-muted">
-                  Signed by J. Ruiz
+                  Signed by {actingMember.displayName}
                 </span>
                 <button
                   type="button"
-                  onClick={generate}
-                  className="inline-flex items-center gap-1.5 border border-rule-2 bg-white px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.12em] text-ink-2 transition-colors hover:border-ink hover:text-ink active:translate-y-px"
+                  disabled={issuingId === issued.challengeId}
+                  onClick={() => void handleIssuePin(issued.challengeId)}
+                  className="inline-flex items-center gap-1.5 border border-rule-2 bg-white px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.12em] text-ink-2 transition-colors hover:border-ink hover:text-ink"
                 >
                   <RefreshCw className="size-3" /> Reissue
                 </button>
@@ -221,79 +237,12 @@ export default function ManagerKeyPage() {
                 <KeyRound className="size-5 text-muted" />
               </div>
               <p className="mt-4 max-w-[16rem] text-[13px] text-muted">
-                No live key. Generate one or issue a batch for the shift.
+                No live key displayed. Issue a PIN for a crew member waiting at the gate.
               </p>
             </div>
           )}
         </div>
       </div>
-
-      {batchKeys && (
-        <SectionCard
-          title={`Batch keys · ${site} · ${batchKeys.length} issued`}
-          action={
-            <button
-              type="button"
-              onClick={() => setBatchKeys(null)}
-              className="font-mono text-[10px] uppercase tracking-[0.08em] text-muted hover:text-ink"
-            >
-              Dismiss
-            </button>
-          }
-          bodyClassName="divide-y divide-rule overflow-x-auto"
-        >
-          <table className="w-full text-left">
-            <thead>
-              <tr className="border-b border-rule bg-paper-2">
-                {['Name', 'Role', 'Key code', 'Window', 'Status'].map((h) => (
-                  <th key={h} className="px-4 py-2 font-mono text-[10px] uppercase tracking-[0.1em] text-muted">
-                    {h}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-rule">
-              {batchKeys.map((bk) => (
-                <tr key={bk.id} className="hover:bg-paper">
-                  <td className="px-4 py-3 text-[13px] font-medium text-ink">{bk.name}</td>
-                  <td className="px-4 py-3 text-[12px] text-muted">{bk.role}</td>
-                  <td className="px-4 py-3 font-mono text-[13px] tracking-[0.12em] text-ink">{bk.code}</td>
-                  <td className="px-4 py-3 font-mono text-[10px] text-muted">60s window</td>
-                  <td className="px-4 py-3">
-                    <span className="flex items-center gap-1.5 font-mono text-[9px] uppercase tracking-[0.1em] text-orange">
-                      <StatusDot tone="orange" pulse /> Active
-                    </span>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </SectionCard>
-      )}
-
-      <SectionCard title="Recent keys" bodyClassName="divide-y divide-rule">
-        {[
-          ['Amara Okafor', 'Downtown', '07:57:06', 'Used'],
-          ['Lena Fischer', 'Riverside', '08:51:44', 'Used'],
-          ['Devon Clarke', 'Riverside', '08:56:12', 'Used'],
-          ['Marco Torres', 'Downtown', '08:02:10', 'Expired'],
-        ].map(([name, s, t, status]) => (
-          <div key={name + t} className="flex items-center justify-between px-4 py-3">
-            <div>
-              <div className="text-[13px] text-ink">{name}</div>
-              <div className="font-mono text-[10px] text-muted">{s} · {t}</div>
-            </div>
-            <span
-              className={cn(
-                'font-mono text-[9px] uppercase tracking-[0.12em]',
-                status === 'Used' ? 'text-green' : 'text-red',
-              )}
-            >
-              {status}
-            </span>
-          </div>
-        ))}
-      </SectionCard>
     </div>
   )
 }

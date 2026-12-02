@@ -1,52 +1,208 @@
-import { Check } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { Check, Plus, RotateCcw } from 'lucide-react'
+import { toast } from 'sonner'
 import { PageHeader, SectionCard } from '@/components/ui/PageHeader'
 import { Tag } from '@/components/ui/StatusDot'
-import { useCrewStore } from '@/lib/store'
+import { useCrewOS } from '@/context/CrewOSContext'
+import type { Task } from '@/types/crewos'
 import { cn } from '@/lib/utils'
 
 export default function ManagerTasks() {
-  const tasks = useCrewStore((s) => s.tasks)
-  const employees = useCrewStore((s) => s.employees)
-  const sites = useCrewStore((s) => s.sites)
-  const toggleTask = useCrewStore((s) => s.toggleTask)
+  const { tasks, members, workspaces, createTask, updateTaskProgress } = useCrewOS()
+
+  const [showCreate, setShowCreate] = useState(false)
+  const [title, setTitle] = useState('')
+  const [description, setDescription] = useState('')
+  const [priority, setPriority] = useState<Task['priority']>('medium')
+  const [assigneeId, setAssigneeId] = useState('')
+  const [workspaceId, setWorkspaceId] = useState('')
+  const [dueDate, setDueDate] = useState(() => new Date().toISOString().slice(0, 10))
+  const [checklistText, setChecklistText] = useState('')
+  const [saving, setSaving] = useState(false)
+
+  const memberMap = useMemo(() => new Map(members.map((m) => [m.id, m])), [members])
+  const workspaceMap = useMemo(() => new Map(workspaces.map((w) => [w.id, w])), [workspaces])
+
+  const completedCount = tasks.filter((t) => t.status === 'submitted' || t.status === 'verified').length
+
+  const handleCreate = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const empId = assigneeId || members[0]?.id
+    const wsId = workspaceId || workspaces[0]?.id
+    if (!title.trim() || !empId || !wsId) return
+
+    setSaving(true)
+    try {
+      const labels = checklistText
+        .split('\n')
+        .map((s) => s.trim())
+        .filter(Boolean)
+      await createTask({
+        title: title.trim(),
+        description: description.trim(),
+        priority,
+        workspaceId: wsId,
+        assigneeMemberId: empId,
+        dueDate,
+        checklistLabels: labels,
+      })
+      toast.success('Task assigned')
+      setTitle('')
+      setDescription('')
+      setChecklistText('')
+      setShowCreate(false)
+    } finally {
+      setSaving(false)
+    }
+  }
 
   return (
     <div className="space-y-5">
-      <PageHeader eyebrow="Manager" title="Crew Tasks" meta={`${tasks.filter((t) => t.completed).length}/${tasks.length} complete`} />
-      <SectionCard title="All site tasks" eyebrow="Checklist">
-        <ul className="divide-y divide-rule">
-          {tasks.map((t) => {
-            const emp = employees.find((e) => e.id === t.assigneeId)
-            const site = sites.find((s) => s.id === t.siteId)
-            return (
-              <li key={t.id} className="flex items-center justify-between gap-3 py-3">
-                <button
-                  type="button"
-                  onClick={() => toggleTask(t.id)}
-                  className="flex min-h-[44px] flex-1 items-center gap-3 text-left"
+      <PageHeader
+        eyebrow="Manager"
+        title="Crew Tasks"
+        meta={`${completedCount}/${tasks.length} submitted or verified`}
+        actions={
+          <button
+            type="button"
+            onClick={() => setShowCreate((v) => !v)}
+            className="inline-flex min-h-[38px] items-center gap-1.5 bg-ink px-3.5 font-mono text-[10px] uppercase tracking-[0.1em] text-paper hover:bg-orange"
+          >
+            <Plus className="size-3.5" /> Assign task
+          </button>
+        }
+      />
+
+      {showCreate && (
+        <SectionCard title="New shift task" eyebrow="Checklist & verification">
+          <form onSubmit={(e) => void handleCreate(e)} className="space-y-3">
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <input
+                type="text"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="Task title"
+                className="min-h-[40px] border border-rule bg-paper px-3 text-[13px] text-ink"
+              />
+              <select
+                value={assigneeId || members[0]?.id || ''}
+                onChange={(e) => setAssigneeId(e.target.value)}
+                className="min-h-[40px] border border-rule bg-paper px-3 text-[13px] text-ink"
+              >
+                {members.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.displayName}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={workspaceId || workspaces[0]?.id || ''}
+                onChange={(e) => setWorkspaceId(e.target.value)}
+                className="min-h-[40px] border border-rule bg-paper px-3 text-[13px] text-ink"
+              >
+                {workspaces.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.name}
+                  </option>
+                ))}
+              </select>
+              <div className="grid grid-cols-2 gap-2">
+                <select
+                  value={priority}
+                  onChange={(e) => setPriority(e.target.value as Task['priority'])}
+                  className="min-h-[40px] border border-rule bg-paper px-2 text-[13px] text-ink"
                 >
-                  <span
-                    className={cn(
-                      'flex size-5 shrink-0 items-center justify-center border',
-                      t.completed ? 'border-green bg-green text-white' : 'border-rule-2 bg-white'
-                    )}
-                  >
-                    {t.completed && <Check className="size-3.5" />}
-                  </span>
-                  <div>
-                    <div className={cn('text-[14px]', t.completed ? 'line-through text-muted' : 'text-ink')}>
+                  <option value="low">Low</option>
+                  <option value="medium">Medium</option>
+                  <option value="high">High</option>
+                  <option value="urgent">Urgent</option>
+                </select>
+                <input
+                  type="date"
+                  value={dueDate}
+                  onChange={(e) => setDueDate(e.target.value)}
+                  className="min-h-[40px] border border-rule bg-paper px-2 text-[12px] text-ink"
+                />
+              </div>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <input
+                type="text"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Instructions (optional)"
+                className="min-h-[40px] border border-rule bg-paper px-3 text-[13px] text-ink"
+              />
+              <textarea
+                rows={2}
+                value={checklistText}
+                onChange={(e) => setChecklistText(e.target.value)}
+                placeholder="Checklist items (one per line)"
+                className="border border-rule bg-paper p-2.5 text-[13px] text-ink"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={saving || !title.trim()}
+              className="min-h-[40px] bg-ink px-5 font-mono text-[10px] uppercase tracking-[0.1em] text-paper hover:bg-orange disabled:opacity-50"
+            >
+              {saving ? 'Assigning…' : 'Create & assign'}
+            </button>
+          </form>
+        </SectionCard>
+      )}
+
+      <SectionCard title="All site tasks" eyebrow="Checklist & verification">
+        {tasks.length === 0 ? (
+          <p className="py-6 text-center text-[13px] text-muted">No tasks created yet.</p>
+        ) : (
+          <ul className="divide-y divide-rule">
+            {tasks.map((t) => {
+              const emp = memberMap.get(t.assigneeMemberId)
+              const site = workspaceMap.get(t.workspaceId)
+              const done = t.status === 'submitted' || t.status === 'verified'
+              return (
+                <li key={t.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                  <div className="min-w-0 flex-1">
+                    <div className={cn('text-[14px] font-medium', done ? 'text-ink' : 'text-ink')}>
                       {t.title}
                     </div>
                     <div className="font-mono text-[11px] text-muted">
-                      {emp?.name} · {site?.name}
+                      {emp?.displayName ?? 'Unassigned'} · {site?.name ?? 'Site'} · Due {t.dueDate} ·{' '}
+                      <span className="uppercase">{t.status.replace('_', ' ')}</span>
                     </div>
                   </div>
-                </button>
-                {t.priority === 'high' && <Tag tone="orange">Priority</Tag>}
-              </li>
-            )
-          })}
-        </ul>
+                  <div className="flex items-center gap-2">
+                    {(t.priority === 'high' || t.priority === 'urgent') && (
+                      <Tag tone={t.priority === 'urgent' ? 'red' : 'orange'}>{t.priority}</Tag>
+                    )}
+                    {t.status === 'submitted' && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => void updateTaskProgress(t.id, 'verified', t.checklistItems, 'Verified')}
+                          className="inline-flex h-8 items-center gap-1 border border-rule bg-white px-2.5 font-mono text-[10px] uppercase text-green hover:border-green"
+                        >
+                          <Check className="size-3" /> Verify
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void updateTaskProgress(t.id, 'rework', t.checklistItems, 'Please double check steps.')
+                          }
+                          className="inline-flex h-8 items-center gap-1 border border-rule bg-white px-2.5 font-mono text-[10px] uppercase text-amber hover:border-amber"
+                        >
+                          <RotateCcw className="size-3" /> Rework
+                        </button>
+                      </>
+                    )}
+                    {t.status === 'verified' && <Tag tone="green">Verified</Tag>}
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+        )}
       </SectionCard>
     </div>
   )
