@@ -1,6 +1,5 @@
 import { Link } from 'react-router'
-import { ArrowRight, CalendarDays, Check, MessageCircle, ShieldCheck } from 'lucide-react'
-import { PageHeader, SectionCard, Stat } from '@/components/ui/PageHeader'
+import { ArrowRight, Check, MapPin, MessageCircle, ShieldCheck } from 'lucide-react'
 import { Tag, StatusDot } from '@/components/ui/StatusDot'
 import { useCrewStore, getCheckedInEmployeeIds, TODAY_STR } from '@/lib/store'
 import { formatClockDate, formatClockTime } from '@/lib/mockApi'
@@ -11,7 +10,7 @@ export default function EmployeeHome() {
   const employees = useCrewStore((s) => s.employees)
   const events = useCrewStore((s) => s.events)
   const tasks = useCrewStore((s) => s.tasks)
-  const leaveRequests = useCrewStore((s) => s.leaveRequests)
+  const messages = useCrewStore((s) => s.messages)
   const shifts = useCrewStore((s) => s.shifts)
   const sites = useCrewStore((s) => s.sites)
   const toggleTask = useCrewStore((s) => s.toggleTask)
@@ -27,65 +26,82 @@ export default function EmployeeHome() {
   )
   const myTasks = tasks.filter((t) => t.assigneeId === me.id && t.shiftDate === TODAY_STR)
   const completedTasks = myTasks.filter((t) => t.completed).length
-  const pendingLeave = leaveRequests.filter((l) => l.employeeId === me.id && l.status === 'pending').length
+  const pct = myTasks.length ? Math.round((completedTasks / myTasks.length) * 100) : 0
   const myTodayShift = shifts.find((s) => s.employeeId === me.id && s.date === TODAY_STR)
+  const siteCrewOnSite = employees.filter((e) => e.siteId === mySite.id && checkedInIds.has(e.id))
+  const latestMsg = [...messages].reverse().find((m) => m.channelId === 'downtown')
+  const latestSender = latestMsg ? employees.find((e) => e.id === latestMsg.senderId) : null
 
   return (
     <div className="space-y-5">
-      <PageHeader
-        eyebrow="Employee"
-        title={`Good morning, ${me.name.split(' ')[0]}`}
-        meta={`${formatClockDate(clockMs)} · ${mySite.name}`}
-        actions={
-          isCheckedIn && myLatestClockIn ? (
-            <div className="flex items-center gap-2">
-              <Tag tone="green">
-                <StatusDot tone="green" pulse /> Checked in {formatClockTime(myLatestClockIn.timestamp)}
-              </Tag>
-              <button
-                type="button"
-                onClick={() => clockOut(me.id)}
-                className="min-h-[36px] border border-rule bg-white px-3 py-1.5 font-mono text-[11px] uppercase tracking-[0.08em] text-ink hover:bg-paper-2"
-              >
-                Clock out
-              </button>
+      {/* Operational Shift Banner */}
+      <section className="border border-ink bg-ink p-5 text-paper">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.12em] text-paper/70">
+              <span>{formatClockDate(clockMs)}</span>
+              <span>·</span>
+              <span className="flex items-center gap-1">
+                <MapPin className="size-3" /> {mySite.name}
+              </span>
             </div>
-          ) : (
-            <Link
-              to="/app/attendance"
-              className="inline-flex min-h-[44px] items-center gap-2 bg-orange px-4 py-2 font-mono text-[11px] uppercase tracking-[0.08em] text-white hover:bg-orange-2"
-            >
-              Check in now <ArrowRight className="size-3.5" />
-            </Link>
-          )
-        }
-      />
+            <h1 className="font-display text-[26px] font-bold tracking-[-0.02em] leading-tight">
+              {me.name} — {myTodayShift ? `${myTodayShift.startTime}–${myTodayShift.endTime}` : 'Off duty'}
+            </h1>
+            <p className="text-[13px] text-paper/80">
+              {isCheckedIn && myLatestClockIn
+                ? `Verified on-site at ${formatClockTime(myLatestClockIn.timestamp)} · Receipt ${myLatestClockIn.receiptHash ?? 'signed'}`
+                : 'Enter your 60s ManagerKey at the gate to start your shift.'}
+            </p>
+          </div>
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat label="Today's shift" value={myTodayShift ? `${myTodayShift.startTime}–${myTodayShift.endTime}` : 'Off'} sub={mySite.name} />
-        <Stat label="Leave left" value={`${me.leaveBalanceDays}d`} sub={`${pendingLeave} request pending`} tone="orange" />
-        <Stat label="Tasks" value={`${completedTasks}/${myTasks.length}`} sub={`${myTasks.length - completedTasks} open today`} />
-        <Stat
-          label="Status"
-          value={isCheckedIn && myLatestClockIn ? formatClockTime(myLatestClockIn.timestamp) : 'Not in'}
-          sub={isCheckedIn ? `${mySite.name} · verified` : 'ManagerKey required'}
-          tone={isCheckedIn ? 'green' : 'amber'}
-        />
-      </div>
+          <div className="flex items-center gap-2">
+            {isCheckedIn ? (
+              <>
+                <Tag tone="green">
+                  <StatusDot tone="green" pulse /> On shift
+                </Tag>
+                <button
+                  type="button"
+                  onClick={() => clockOut(me.id)}
+                  className="min-h-[44px] border border-paper/30 px-4 py-2 font-mono text-[11px] uppercase tracking-[0.08em] text-paper hover:bg-paper/10"
+                >
+                  Clock out
+                </button>
+              </>
+            ) : (
+              <Link
+                to="/app/attendance"
+                className="inline-flex min-h-[48px] items-center gap-2 bg-orange px-5 py-2.5 font-mono text-[12px] uppercase tracking-[0.08em] text-white hover:bg-orange-2"
+              >
+                Clock in now <ArrowRight className="size-4" />
+              </Link>
+            )}
+          </div>
+        </div>
+      </section>
 
-      <div className="grid gap-5 lg:grid-cols-[1.3fr_0.9fr]">
-        <SectionCard
-          title="Today's tasks"
-          eyebrow="Checklist"
-          actions={
+      {/* Asymmetric 2-Column Operational Layout */}
+      <div className="grid gap-5 lg:grid-cols-[1.35fr_0.85fr]">
+        {/* Left: Checklist with progress */}
+        <section className="border border-rule bg-white">
+          <div className="flex items-center justify-between border-b border-rule px-4 py-3">
+            <div>
+              <h2 className="font-display text-[15px] font-semibold text-ink">Shift Checklist</h2>
+              <p className="font-mono text-[11px] text-muted">
+                {completedTasks} of {myTasks.length} complete ({pct}%)
+              </p>
+            </div>
             <Link to="/app/tasks" className="font-mono text-[11px] uppercase tracking-[0.08em] text-orange-2 hover:underline">
               All tasks
             </Link>
-          }
-        >
-          <ul className="divide-y divide-rule">
+          </div>
+          <div className="h-1 w-full bg-paper-2">
+            <div className="h-full bg-green transition-all duration-200" style={{ width: `${pct}%` }} />
+          </div>
+          <ul className="divide-y divide-rule px-4">
             {myTasks.map((t) => (
-              <li key={t.id} className="flex items-center justify-between gap-3 py-3">
+              <li key={t.id} className="flex items-center justify-between gap-3 py-2.5">
                 <button
                   type="button"
                   onClick={() => toggleTask(t.id)}
@@ -107,43 +123,58 @@ export default function EmployeeHome() {
               </li>
             ))}
           </ul>
-        </SectionCard>
+        </section>
 
+        {/* Right: Site Pulse & Quick Links */}
         <div className="space-y-4">
-          <SectionCard title="Quick actions" eyebrow="Crew tools">
-            <div className="grid gap-2">
-              <Link
-                to="/app/attendance"
-                className="flex min-h-[44px] items-center justify-between border border-rule bg-paper px-3 py-2.5 text-[13px] font-medium text-ink hover:bg-white"
-              >
-                <span className="flex items-center gap-2">
-                  <ShieldCheck className="size-4 text-orange" />
-                  Attendance & Proof-of-Presence
-                </span>
-                <ArrowRight className="size-4 text-muted" />
-              </Link>
-              <Link
-                to="/app/schedule"
-                className="flex min-h-[44px] items-center justify-between border border-rule bg-paper px-3 py-2.5 text-[13px] font-medium text-ink hover:bg-white"
-              >
-                <span className="flex items-center gap-2">
-                  <CalendarDays className="size-4 text-ink" />
-                  View weekly schedule
-                </span>
-                <ArrowRight className="size-4 text-muted" />
-              </Link>
-              <Link
-                to="/app/chat"
-                className="flex min-h-[44px] items-center justify-between border border-rule bg-paper px-3 py-2.5 text-[13px] font-medium text-ink hover:bg-white"
-              >
-                <span className="flex items-center gap-2">
-                  <MessageCircle className="size-4 text-ink" />
-                  Open crew chat (#downtown)
-                </span>
-                <ArrowRight className="size-4 text-muted" />
-              </Link>
+          <section className="border border-rule bg-white p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="mono-label">On-site at {mySite.code}</span>
+              <span className="font-mono text-[12px] font-medium text-ink">{siteCrewOnSite.length} active</span>
             </div>
-          </SectionCard>
+            <div className="flex flex-wrap gap-1.5">
+              {siteCrewOnSite.map((c) => (
+                <span
+                  key={c.id}
+                  className="inline-flex items-center gap-1.5 border border-rule bg-paper px-2 py-1 text-[12px] text-ink"
+                >
+                  <StatusDot tone="green" />
+                  {c.name.split(' ')[0]}
+                </span>
+              ))}
+            </div>
+          </section>
+
+          {latestMsg && (
+            <section className="border border-rule bg-white p-4 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="mono-label">#downtown</span>
+                <Link to="/app/chat" className="font-mono text-[11px] text-orange-2 hover:underline">
+                  Open chat
+                </Link>
+              </div>
+              <p className="text-[13px] text-ink-2">
+                <span className="font-medium text-ink">{latestSender?.name.split(' ')[0]}:</span> {latestMsg.text}
+              </p>
+            </section>
+          )}
+
+          <div className="grid grid-cols-2 gap-2">
+            <Link
+              to="/app/attendance"
+              className="flex min-h-[44px] items-center justify-center gap-2 border border-rule bg-white px-3 text-[13px] font-medium text-ink hover:bg-paper-2"
+            >
+              <ShieldCheck className="size-4 text-orange" />
+              Receipt
+            </Link>
+            <Link
+              to="/app/leave"
+              className="flex min-h-[44px] items-center justify-center gap-2 border border-rule bg-white px-3 text-[13px] font-medium text-ink hover:bg-paper-2"
+            >
+              <MessageCircle className="size-4 text-ink" />
+              Time off ({me.leaveBalanceDays}d)
+            </Link>
+          </div>
         </div>
       </div>
     </div>

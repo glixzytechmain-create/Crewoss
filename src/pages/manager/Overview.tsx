@@ -1,217 +1,250 @@
-import { useState } from 'react'
 import { Link } from 'react-router'
-import { KeyRound } from 'lucide-react'
-import { PageHeader, SectionCard, Stat } from '@/components/ui/PageHeader'
-import { StatusDot, Tag } from '@/components/ui/StatusDot'
-import { CopilotBrief } from '@/components/product/CopilotBrief'
-import { ANOMALIES, APPROVALS, COVERAGE, CREW, DEMO, HEADCOUNT, SHIFTS, countStatus, type ShiftStatus } from '@/lib/data'
-import { cn } from '@/lib/utils'
-
-const STATUS: Record<ShiftStatus, { label: string; tone: 'green' | 'amber' | 'red' | 'muted' }> = {
-  'on-shift': { label: 'On shift', tone: 'green' },
-  late: { label: 'Late', tone: 'amber' },
-  'not-in': { label: 'Not in', tone: 'red' },
-  leave: { label: 'Leave', tone: 'muted' },
-  off: { label: 'Off', tone: 'muted' },
-}
-
-const FILTERS = [
-  { id: 'all', label: 'All' },
-  { id: 'on-shift', label: 'On shift' },
-  { id: 'late', label: 'Late' },
-  { id: 'not-in', label: 'Not in' },
-] as const
+import { AlertTriangle, Check, KeyRound, ShieldAlert, X } from 'lucide-react'
+import { Tag, StatusDot } from '@/components/ui/StatusDot'
+import { useCrewStore, getCheckedInEmployeeIds, getShiftStatus, TODAY_STR } from '@/lib/store'
+import { formatClockDate, formatClockTime } from '@/lib/mockApi'
 
 export default function ManagerOverview() {
-  const [filter, setFilter] = useState<(typeof FILTERS)[number]['id']>('all')
-  const rows = CREW.filter((c) => filter === 'all' || c.status === filter)
-  const onShift = countStatus('on-shift')
-  const late = countStatus('late')
-  const notIn = countStatus('not-in')
+  const clockMs = useCrewStore((s) => s.clockMs)
+  const employees = useCrewStore((s) => s.employees)
+  const sites = useCrewStore((s) => s.sites)
+  const shifts = useCrewStore((s) => s.shifts)
+  const events = useCrewStore((s) => s.events)
+  const keys = useCrewStore((s) => s.keys)
+  const anomalies = useCrewStore((s) => s.anomalies)
+  const leaveRequests = useCrewStore((s) => s.leaveRequests)
+  const issueManagerKey = useCrewStore((s) => s.issueManagerKey)
+  const resolveAnomaly = useCrewStore((s) => s.resolveAnomaly)
+  const reviewLeave = useCrewStore((s) => s.reviewLeave)
+  const simulateSpoof = useCrewStore((s) => s.simulateSpoof)
+
+  const checkedIn = getCheckedInEmployeeIds(events)
+  const todayShifts = shifts.filter((s) => s.date === TODAY_STR)
+  const lateShifts = todayShifts.filter((s) => getShiftStatus(s, events, clockMs) === 'late')
+  const openAnomalies = anomalies.filter((a) => a.status === 'open')
+  const pendingLeave = leaveRequests.filter((l) => l.status === 'pending')
+  const activeKey = keys.find((k) => k.status === 'active' && k.expiresAt > clockMs)
 
   return (
     <div className="space-y-5">
-      <PageHeader
-        eyebrow="Manager"
-        title="Dispatch"
-        meta={`${DEMO.day} · ${DEMO.now} · 2 sites · ${HEADCOUNT} crew`}
-        actions={
-          <>
-            <Link
-              to="/manager/key"
-              className="inline-flex h-9 items-center gap-1.5 border border-rule-2 bg-white px-3 text-[13px] font-medium transition-colors hover:border-ink"
-            >
-              <KeyRound className="size-3.5" /> Issue ManagerKey
-            </Link>
-            <Tag tone="green">
-              <StatusDot tone="green" pulse /> Live
-            </Tag>
-          </>
-        }
-      />
+      {/* Top Command Strip */}
+      <section className="flex flex-wrap items-center justify-between gap-4 border border-rule bg-white px-4 py-3">
+        <div>
+          <div className="mono-label">{formatClockDate(clockMs)} · Site Command</div>
+          <div className="mt-1 flex flex-wrap items-center gap-3 text-[13px]">
+            <span className="font-medium text-ink">
+              <strong className="text-green">{checkedIn.size}</strong>/{todayShifts.length} shifts active
+            </span>
+            <span className="text-rule-2">|</span>
+            <span className={lateShifts.length > 0 ? 'font-medium text-red' : 'text-muted'}>
+              {lateShifts.length} late
+            </span>
+            <span className="text-rule-2">|</span>
+            <span className={openAnomalies.length > 0 ? 'font-medium text-orange-2' : 'text-muted'}>
+              {openAnomalies.length} open alert{openAnomalies.length === 1 ? '' : 's'}
+            </span>
+            {activeKey && (
+              <>
+                <span className="text-rule-2">|</span>
+                <span className="font-mono text-[12px] text-ink">
+                  Live Key: <strong>{activeKey.code}</strong> ({Math.max(0, Math.ceil((activeKey.expiresAt - clockMs) / 1000))}s)
+                </span>
+              </>
+            )}
+          </div>
+        </div>
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat label="On shift" value={`${onShift}/${HEADCOUNT}`} sub="Across 2 sites" tone="green" />
-        <Stat label="Late" value={String(late)} sub="Priya S. · Mia N." tone="amber" />
-        <Stat label="Not in" value={String(notIn)} sub="Marco T. · key unused" tone="red" />
-        <Stat label="Coverage" value={`${COVERAGE}%`} sub="Front of house short 1" />
-      </div>
-
-      <div className="grid items-start gap-5 lg:grid-cols-[1.35fr_0.9fr]">
-        <SectionCard
-          title="Crew status"
-          action={
-            <div className="flex border border-rule">
-              {FILTERS.map((f) => (
-                <button
-                  key={f.id}
-                  type="button"
-                  onClick={() => setFilter(f.id)}
-                  className={cn(
-                    'px-2 py-1 font-mono text-[10px] uppercase tracking-[0.08em] transition-colors',
-                    filter === f.id ? 'bg-ink text-paper' : 'text-muted hover:text-ink',
-                  )}
-                >
-                  {f.label}
-                </button>
-              ))}
-            </div>
-          }
-          bodyClassName="overflow-x-auto"
+        <Link
+          to="/manager/key"
+          className="inline-flex min-h-[40px] items-center gap-2 bg-ink px-4 py-2 font-mono text-[11px] uppercase tracking-[0.08em] text-paper hover:bg-ink-2"
         >
-          <table className="w-full text-left">
-            <thead>
-              <tr className="border-b border-rule bg-paper-2">
-                {[
-                  { h: 'Name', cls: '' },
-                  { h: 'Role', cls: '' },
-                  { h: 'Site', cls: 'hidden sm:table-cell' },
-                  { h: 'Shift', cls: 'hidden md:table-cell' },
-                  { h: 'Status', cls: '' },
-                  { h: 'In', cls: 'hidden sm:table-cell' },
-                ].map((col) => (
-                  <th
-                    key={col.h}
-                    className={cn(
-                      'px-3 py-2 font-mono text-[10px] uppercase tracking-[0.1em] text-muted',
-                      col.cls,
-                    )}
-                  >
-                    {col.h}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-rule">
-              {rows.map((c) => {
-                const s = STATUS[c.status]
-                return (
-                  <tr key={c.id} className="transition-colors hover:bg-paper">
-                    <td className="px-3 py-2.5">
-                      <div className="flex items-center gap-2">
-                        <div className="flex size-6 items-center justify-center bg-paper-2 font-mono text-[9px]">
-                          {c.initials}
-                        </div>
-                        <span className="whitespace-nowrap text-[12px]">{c.name}</span>
-                      </div>
-                    </td>
-                    <td className="px-3 py-2.5 text-[12px] text-muted">{c.role}</td>
-                    <td className="hidden px-3 py-2.5 text-[12px] text-muted sm:table-cell">{c.site}</td>
-                    <td className="hidden whitespace-nowrap px-3 py-2.5 font-mono text-[10px] text-muted md:table-cell">{c.shift}</td>
-                    <td className="px-3 py-2.5">
-                      <span className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.1em]">
-                        <StatusDot tone={s.tone} /> {s.label}
-                      </span>
-                    </td>
-                    <td className="hidden px-3 py-2.5 font-mono text-[10px] text-muted sm:table-cell">{c.checkIn ?? '—'}</td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
-        </SectionCard>
+          <KeyRound className="size-3.5" />
+          Issue ManagerKey
+        </Link>
+      </section>
 
-        <div className="space-y-5">
-          <CopilotBrief />
+      {/* 2-Column Dispatch & Triage */}
+      <div className="grid gap-5 lg:grid-cols-[1.35fr_0.95fr]">
+        {/* Left: Live Crew Roster */}
+        <section className="border border-rule bg-white">
+          <div className="flex items-center justify-between border-b border-rule px-4 py-3">
+            <h2 className="font-display text-[15px] font-semibold text-ink">Today's Crew Dispatch</h2>
+            <Link to="/manager/shifts" className="font-mono text-[11px] uppercase tracking-[0.08em] text-orange-2 hover:underline">
+              Full roster
+            </Link>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-[13px]">
+              <thead>
+                <tr className="border-b border-rule font-mono text-[11px] uppercase text-muted">
+                  <th className="px-4 py-2">Crew</th>
+                  <th className="px-3 py-2">Site</th>
+                  <th className="px-3 py-2">Shift</th>
+                  <th className="px-3 py-2">Status</th>
+                  <th className="px-4 py-2 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-rule">
+                {todayShifts.map((sh) => {
+                  const emp = employees.find((e) => e.id === sh.employeeId)
+                  const site = sites.find((s) => s.id === sh.siteId)
+                  const status = getShiftStatus(sh, events, clockMs)
+                  const clockInEv = events.find(
+                    (e) => e.employeeId === sh.employeeId && e.type === 'clock_in' && e.status === 'verified'
+                  )
+                  return (
+                    <tr key={sh.id}>
+                      <td className="px-4 py-2.5">
+                        <div className="font-medium text-ink">{emp?.name}</div>
+                        <div className="text-[11px] text-muted">{sh.roleLabel}</div>
+                      </td>
+                      <td className="px-3 py-2.5 font-mono text-[12px] text-muted">{site?.code}</td>
+                      <td className="px-3 py-2.5 font-mono text-[12px] text-ink-2">
+                        {sh.startTime}–{sh.endTime}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        {status === 'on_shift' ? (
+                          <Tag tone="green">
+                            <StatusDot tone="green" /> In {clockInEv ? formatClockTime(clockInEv.timestamp) : ''}
+                          </Tag>
+                        ) : status === 'late' ? (
+                          <Tag tone="red">Late</Tag>
+                        ) : (
+                          <Tag tone="muted">Scheduled</Tag>
+                        )}
+                      </td>
+                      <td className="px-4 py-2.5 text-right">
+                        {status === 'late' && emp && site && (
+                          <button
+                            type="button"
+                            onClick={() => issueManagerKey(emp.id, site.id)}
+                            className="border border-rule bg-paper px-2.5 py-1 font-mono text-[11px] uppercase tracking-[0.06em] text-ink hover:bg-paper-2"
+                          >
+                            Send Key
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
 
-          <SectionCard
-            title="Copilot · anomalies"
-            action={<span className="font-mono text-[10px] uppercase tracking-[0.08em] text-muted">{ANOMALIES.length} flagged</span>}
-            bodyClassName="divide-y divide-rule"
-          >
-            {ANOMALIES.map((a) => (
-              <div key={a.id} className="px-4 py-3">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="flex items-center gap-2 text-[12px] font-medium text-ink">
-                    <StatusDot tone={a.severity === 'high' ? 'red' : 'amber'} /> {a.crew}
-                  </span>
-                  <Tag tone={a.severity === 'high' ? 'red' : 'amber'}>{a.severity}</Tag>
-                </div>
-                <div className="mt-1 text-[12px] text-ink-2">{a.title}</div>
-                <div className="mt-1 text-[11px] leading-relaxed text-muted">{a.detail}</div>
-                <div className="mt-1.5 font-mono text-[10px] uppercase tracking-[0.06em] text-muted">
-                  Sources · {a.refs}
-                </div>
-              </div>
-            ))}
-            <div className="px-4 py-2 font-mono text-[10px] leading-relaxed text-muted">
-              Reads attendance, roster and leave only. Crew chat is never used as input.
+        {/* Right: Triage Queue */}
+        <div className="space-y-4">
+          <section className="border border-rule bg-white p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="font-display text-[15px] font-semibold text-ink flex items-center gap-1.5">
+                <AlertTriangle className="size-4 text-orange" />
+                Verification Alerts ({openAnomalies.length})
+              </h2>
             </div>
-          </SectionCard>
+            {openAnomalies.length === 0 ? (
+              <p className="text-[13px] text-muted">All check-ins verified. No open alerts.</p>
+            ) : (
+              <ul className="space-y-3">
+                {openAnomalies.map((a) => (
+                  <li key={a.id} className="border border-rule bg-paper p-3 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <Tag tone={a.severity === 'high' ? 'red' : 'amber'}>{a.type.replace('_', ' ')}</Tag>
+                      <span className="font-mono text-[11px] text-muted">{formatClockTime(a.detectedAt)}</span>
+                    </div>
+                    <p className="text-[13px] text-ink-2">{a.explanation}</p>
+                    <div className="flex gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => resolveAnomaly(a.id, 'approved')}
+                        className="flex min-h-[36px] flex-1 items-center justify-center gap-1 border border-rule bg-white font-mono text-[11px] uppercase text-ink hover:bg-paper-2"
+                      >
+                        <Check className="size-3.5 text-green" /> Approve
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => resolveAnomaly(a.id, 'escalated')}
+                        className="flex min-h-[36px] flex-1 items-center justify-center gap-1 bg-ink font-mono text-[11px] uppercase text-paper hover:bg-ink-2"
+                      >
+                        <ShieldAlert className="size-3.5" /> Escalate
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
 
-          <SectionCard
-            title="Approvals"
-            action={
-              <Link to="/manager/approvals" className="font-mono text-[10px] uppercase text-muted hover:text-ink">
-                All
-              </Link>
-            }
-            bodyClassName="divide-y divide-rule"
-          >
-            {APPROVALS.map((a) => (
-              <div key={a.id} className="flex items-center gap-3 px-4 py-3">
-                <div className="flex size-7 items-center justify-center bg-paper-2 font-mono text-[9px]">
-                  {a.initials}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-[12px] text-ink">
-                    {a.name} <span className="text-muted">· {a.kind}</span>
-                  </div>
-                  <div className="font-mono text-[10px] text-muted">{a.detail}</div>
-                </div>
-                <span className="font-mono text-[10px] text-muted">{a.waiting}</span>
+            <div className="border-t border-rule pt-3">
+              <div className="mono-label mb-2">Test anti-fraud detection</div>
+              <div className="grid grid-cols-3 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => simulateSpoof('gps_spoof')}
+                  className="border border-rule bg-paper px-2 py-1.5 font-mono text-[10px] uppercase text-ink hover:bg-paper-2"
+                >
+                  GPS Spoof
+                </button>
+                <button
+                  type="button"
+                  onClick={() => simulateSpoof('key_reuse')}
+                  className="border border-rule bg-paper px-2 py-1.5 font-mono text-[10px] uppercase text-ink hover:bg-paper-2"
+                >
+                  Key Reuse
+                </button>
+                <button
+                  type="button"
+                  onClick={() => simulateSpoof('buddy_punch')}
+                  className="border border-rule bg-paper px-2 py-1.5 font-mono text-[10px] uppercase text-ink hover:bg-paper-2"
+                >
+                  Buddy Punch
+                </button>
               </div>
-            ))}
-          </SectionCard>
+            </div>
+          </section>
+
+          <section className="border border-rule bg-white p-4 space-y-2">
+            <h2 className="font-display text-[15px] font-semibold text-ink">
+              Pending Leave ({pendingLeave.length})
+            </h2>
+            {pendingLeave.length === 0 ? (
+              <p className="text-[13px] text-muted">No pending requests.</p>
+            ) : (
+              <ul className="divide-y divide-rule">
+                {pendingLeave.map((l) => {
+                  const emp = employees.find((e) => e.id === l.employeeId)
+                  return (
+                    <li key={l.id} className="flex items-center justify-between gap-2 py-2">
+                      <div>
+                        <div className="text-[13px] font-medium text-ink">{emp?.name}</div>
+                        <div className="text-[12px] text-muted">
+                          {l.days}d {l.type} · {l.startDate}
+                        </div>
+                      </div>
+                      <div className="flex gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => reviewLeave(l.id, 'approved')}
+                          className="p-2 border border-rule bg-paper hover:bg-green hover:text-white"
+                          aria-label="Approve leave"
+                        >
+                          <Check className="size-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => reviewLeave(l.id, 'rejected')}
+                          className="p-2 border border-rule bg-paper hover:bg-red hover:text-white"
+                          aria-label="Reject leave"
+                        >
+                          <X className="size-3.5" />
+                        </button>
+                      </div>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </section>
         </div>
       </div>
-
-      <SectionCard title="Shift coverage" bodyClassName="divide-y divide-rule">
-        {SHIFTS.map((s) => (
-          <div
-            key={s.site + s.time}
-            className="grid grid-cols-[7rem_1fr_4rem] items-center gap-3 px-4 py-3 md:grid-cols-[7.5rem_11rem_1fr_4rem]"
-          >
-            <span className="font-mono text-[11px] text-ink">{s.time}</span>
-            <span className="hidden text-[12px] text-muted md:block">
-              {s.site} · {s.role}
-            </span>
-            <div className="flex items-center gap-2">
-              <div className="h-1.5 flex-1 bg-paper-3">
-                <div
-                  className={cn(
-                    'h-1.5',
-                    s.coverage >= 100 ? 'bg-green' : s.coverage >= 75 ? 'bg-amber' : 'bg-red',
-                  )}
-                  style={{ width: `${s.coverage}%` }}
-                />
-              </div>
-              <span className="w-8 font-mono text-[10px] text-muted">{s.coverage}%</span>
-            </div>
-            <span className="text-right font-mono text-[10px] text-muted">{s.crew} crew</span>
-          </div>
-        ))}
-      </SectionCard>
     </div>
   )
 }

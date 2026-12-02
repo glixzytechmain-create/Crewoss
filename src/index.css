@@ -22,8 +22,8 @@
   --color-red: #c0392b;
   --color-blue: #2b5f9e;
 
-  --radius-sharp: 2px;
-  --radius-card: 3px;
+  --radius-sharp: 4px;
+  --radius-card: 6px;
 }
 
 @layer base {
