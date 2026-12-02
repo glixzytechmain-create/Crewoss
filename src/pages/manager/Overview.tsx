@@ -21,10 +21,17 @@ export default function ManagerOverview() {
     attendanceSessions,
     attendanceEvents,
     leaveRequests,
+    incidents,
     managerKeyRequests,
     reviewAttendanceCorrection,
     decideLeaveRequest,
+    updateIncidentStatus,
   } = useCrewOS()
+
+  const openIncidents = useMemo(
+    () => incidents.filter((i) => i.status !== 'resolved' && i.status !== 'closed'),
+    [incidents],
+  )
 
   const [busyId, setBusyId] = useState<string | null>(null)
   const today = new Date().toISOString().slice(0, 10)
@@ -214,6 +221,49 @@ export default function ManagerOverview() {
 
         {/* Right: Triage Queue */}
         <div className="space-y-4">
+          {openIncidents.length > 0 && (
+            <section className="space-y-3 border border-red/30 bg-white p-4">
+              <div className="flex items-center justify-between">
+                <h2 className="flex items-center gap-1.5 font-display text-[15px] font-semibold text-red">
+                  <AlertTriangle className="size-4" />
+                  SOS &amp; Incidents ({openIncidents.length})
+                </h2>
+              </div>
+              <ul className="space-y-2.5">
+                {openIncidents.slice(0, 4).map((inc) => (
+                  <li key={inc.id} className="space-y-2 border border-rule bg-paper p-3">
+                    <div className="flex items-center justify-between">
+                      <Tag tone={inc.severity === 'critical' || inc.severity === 'high' ? 'red' : 'amber'}>
+                        {inc.category.replace('_', ' ')} · {inc.severity}
+                      </Tag>
+                      <span className="font-mono text-[10px] uppercase text-muted">{inc.status}</span>
+                    </div>
+                    <div className="text-[13px] font-medium text-ink">{inc.title}</div>
+                    <p className="text-[12px] text-ink-2">{inc.description}</p>
+                    <div className="flex gap-2 pt-1">
+                      {inc.status === 'submitted' && (
+                        <button
+                          type="button"
+                          onClick={() => void updateIncidentStatus(inc.id, 'acknowledged')}
+                          className="flex min-h-[34px] flex-1 items-center justify-center border border-rule bg-white font-mono text-[10px] uppercase text-ink hover:border-ink"
+                        >
+                          Acknowledge
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void updateIncidentStatus(inc.id, 'resolved', 'Resolved from Manager Overview')}
+                        className="flex min-h-[34px] flex-1 items-center justify-center bg-ink font-mono text-[10px] uppercase text-paper hover:bg-green"
+                      >
+                        Resolve
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
           <section className="space-y-3 border border-rule bg-white p-4">
             <div className="flex items-center justify-between">
               <h2 className="flex items-center gap-1.5 font-display text-[15px] font-semibold text-ink">

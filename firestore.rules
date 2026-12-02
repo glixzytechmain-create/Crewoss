@@ -69,6 +69,10 @@ service cloud.firestore {
       );
     }
 
+    function hasAnyRole(orgId, roles) {
+      return hasActiveOrgAccess(orgId) && getOrgRole(orgId) in roles;
+    }
+
     // Strict Zero-Default-Power Delegated Perk Gate:
     // Non-admin employees have ZERO powers unless explicitly granted in userLinks.permissions
     function hasPerk(orgId, perk) {
@@ -254,7 +258,7 @@ service cloud.firestore {
 
     function isValidWorkspace(data, orgId, workspaceId) {
       return data.keys().hasAll(['id', 'orgId', 'name', 'code', 'address', 'timezone', 'status', 'geofences', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'orgId', 'name', 'code', 'workspaceCode8', 'address', 'timezone', 'operatingHours', 'emergencyInfo', 'imageUrl', 'status', 'geofences', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'orgId', 'name', 'code', 'workspaceCode8', 'address', 'timezone', 'operatingHours', 'emergencyInfo', 'imageUrl', 'operationalStatus', 'siteInstructions', 'status', 'geofences', 'createdAt', 'updatedAt'])
         && data.id == workspaceId
         && data.orgId == orgId
         && isValidString(data.name, 1, 120)
@@ -265,6 +269,8 @@ service cloud.firestore {
         && (!('operatingHours' in data) || isValidString(data.operatingHours, 0, 120))
         && (!('emergencyInfo' in data) || isValidString(data.emergencyInfo, 0, 300))
         && (!('imageUrl' in data) || isValidString(data.imageUrl, 0, 400))
+        && (!('operationalStatus' in data) || (data.operationalStatus is string && data.operationalStatus in ['normal', 'restricted', 'maintenance', 'closed']))
+        && (!('siteInstructions' in data) || isValidString(data.siteInstructions, 0, 600))
         && data.status in ['active', 'inactive']
         && data.geofences is list && data.geofences.size() <= 10
         && data.createdAt is timestamp
@@ -551,6 +557,26 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidIncident(data, orgId, incidentId) {
+      return data.keys().hasAll(['id', 'orgId', 'workspaceId', 'reporterMemberId', 'reporterName', 'category', 'severity', 'title', 'description', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'orgId', 'workspaceId', 'reporterMemberId', 'reporterName', 'category', 'severity', 'title', 'description', 'status', 'responderMemberId', 'responderName', 'resolutionNotes', 'createdAt', 'updatedAt'])
+        && data.id == incidentId
+        && data.orgId == orgId
+        && isValidString(data.workspaceId, 1, 128)
+        && isValidString(data.reporterMemberId, 1, 128)
+        && isValidString(data.reporterName, 1, 120)
+        && data.category in ['hazard', 'equipment', 'security', 'sos_urgent', 'other']
+        && data.severity in ['low', 'medium', 'high', 'critical']
+        && isValidString(data.title, 1, 160)
+        && isValidString(data.description, 1, 2000)
+        && data.status in ['submitted', 'acknowledged', 'investigating', 'resolved', 'closed']
+        && (!('responderMemberId' in data) || isValidString(data.responderMemberId, 0, 128))
+        && (!('responderName' in data) || isValidString(data.responderName, 0, 120))
+        && (!('resolutionNotes' in data) || isValidString(data.resolutionNotes, 0, 2000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // -------------------------------------------------------------------------
     // Collection Match Blocks (Exhaustive Coverage)
     // -------------------------------------------------------------------------
@@ -705,7 +731,7 @@ service cloud.firestore {
         allow list: if hasActiveOrgAccess(orgId) && resource.data.orgId == orgId;
         allow create: if isValidId(orgId) && isValidId(workspaceId) && isValidWorkspace(incoming(), orgId, workspaceId) && incoming().createdAt == request.time && incoming().updatedAt == request.time && (isOrgAdmin(orgId) || isCreatingOwnOrg(orgId));
         allow update: if isValidId(orgId) && isValidId(workspaceId) && isValidWorkspace(incoming(), orgId, workspaceId) && incoming().id == existing().id && incoming().orgId == existing().orgId && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time && (
-          (isOrgAdmin(orgId) && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'workspaceCode8', 'address', 'timezone', 'operatingHours', 'emergencyInfo', 'imageUrl', 'status', 'geofences', 'updatedAt'])) ||
+          (isOrgAdmin(orgId) && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'workspaceCode8', 'address', 'timezone', 'operatingHours', 'emergencyInfo', 'imageUrl', 'operationalStatus', 'siteInstructions', 'status', 'geofences', 'updatedAt'])) ||
           (hasPerk(orgId, 'manage_geofences') && incoming().diff(existing()).affectedKeys().hasOnly(['geofences', 'updatedAt']))
         );
         allow delete: if false;
@@ -893,6 +919,15 @@ service cloud.firestore {
           existsAfter(userLinkPath(orgId))
         );
         allow update, delete: if false;
+      }
+
+      // Safety & Operational Incident Reports
+      match /incidents/{incidentId} {
+        allow get: if isValidId(orgId) && isValidId(incidentId) && hasActiveOrgAccess(orgId) && (resource.data.reporterMemberId == getMemberId(orgId) || hasAnyRole(orgId, ['owner', 'admin', 'manager', 'safety_officer']));
+        allow list: if hasActiveOrgAccess(orgId) && resource.data.orgId == orgId && (resource.data.reporterMemberId == getMemberId(orgId) || hasAnyRole(orgId, ['owner', 'admin', 'manager', 'safety_officer']));
+        allow create: if isValidId(orgId) && isValidId(incidentId) && hasActiveOrgAccess(orgId) && isValidIncident(incoming(), orgId, incidentId) && incoming().reporterMemberId == getMemberId(orgId) && incoming().status == 'submitted' && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isValidId(orgId) && isValidId(incidentId) && hasActiveOrgAccess(orgId) && isValidIncident(incoming(), orgId, incidentId) && hasAnyRole(orgId, ['owner', 'admin', 'manager', 'safety_officer']) && incoming().id == existing().id && incoming().orgId == existing().orgId && incoming().reporterMemberId == existing().reporterMemberId && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+        allow delete: if false;
       }
     }
   }

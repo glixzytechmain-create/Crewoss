@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react'
-import { ExternalLink, Eye, Flag, MapPin, Plus, Power, Search, ShieldAlert } from 'lucide-react'
+import { AlertTriangle, ExternalLink, Eye, Flag, MapPin, Plus, Power, Search, ShieldAlert, Siren } from 'lucide-react'
+import { toast } from 'sonner'
 import { PageHeader, SectionCard } from '@/components/ui/PageHeader'
 import { Tag } from '@/components/ui/StatusDot'
 import { GeofenceMap } from '@/components/product/GeofenceMap'
 import { useCrewOS } from '@/context/CrewOSContext'
-import type { OrgRole, WorkstationResource } from '@/types/crewos'
+import type { IncidentReport, OrgRole, Workspace, WorkstationResource } from '@/types/crewos'
 
 export default function EmployeeWorkstation() {
   const {
@@ -13,11 +14,20 @@ export default function EmployeeWorkstation() {
     hasPerk,
     workspaces,
     resources,
+    incidents,
     members,
     createResource,
     toggleResourceActive,
     reportBrokenResource,
+    updateWorkspaceDna,
+    submitIncident,
   } = useCrewOS()
+  const [confirmSos, setConfirmSos] = useState(false)
+  const [incCategory, setIncCategory] = useState<IncidentReport['category']>('hazard')
+  const [incSeverity, setIncSeverity] = useState<IncidentReport['severity']>('medium')
+  const [incTitle, setIncTitle] = useState('')
+  const [incDesc, setIncDesc] = useState('')
+  const [submittingInc, setSubmittingInc] = useState(false)
   const [reportedId, setReportedId] = useState<string | null>(null)
   const [search, setSearch] = useState('')
   const [collectionFilter, setCollectionFilter] = useState('all')
@@ -171,9 +181,190 @@ export default function EmployeeWorkstation() {
                 {supervisor ? `${supervisor.displayName}${supervisor.whatsappPhone ? ` · ${supervisor.whatsappPhone}` : ''}` : 'Unassigned'}
               </span>
             </div>
+            {activeWorkspace && (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rule pb-2">
+                <span className="text-muted">Workspace DNA status</span>
+                <div className="flex items-center gap-2">
+                  <Tag
+                    tone={
+                      activeWorkspace.operationalStatus === 'closed'
+                        ? 'red'
+                        : activeWorkspace.operationalStatus === 'restricted' ||
+                            activeWorkspace.operationalStatus === 'maintenance'
+                          ? 'amber'
+                          : 'green'
+                    }
+                  >
+                    {activeWorkspace.operationalStatus || 'normal'}
+                  </Tag>
+                  {canManageHub && (
+                    <select
+                      aria-label="Workspace operational status"
+                      value={activeWorkspace.operationalStatus || 'normal'}
+                      onChange={(e) =>
+                        void updateWorkspaceDna(activeWorkspace.id, {
+                          operationalStatus: e.target.value as Workspace['operationalStatus'],
+                        })
+                      }
+                      className="border border-rule bg-paper px-2 py-1 font-mono text-[10px] text-ink"
+                    >
+                      <option value="normal">normal</option>
+                      <option value="restricted">restricted</option>
+                      <option value="maintenance">maintenance</option>
+                      <option value="closed">closed</option>
+                    </select>
+                  )}
+                </div>
+              </div>
+            )}
+            <div className="border border-red/30 bg-red/5 p-3 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.08em] text-red">
+                  <Siren className="size-3.5" /> Urgent Assistance (SOS)
+                </span>
+                {!confirmSos ? (
+                  <button
+                    type="button"
+                    disabled={!activeWorkspace}
+                    onClick={() => setConfirmSos(true)}
+                    className="bg-red px-3 py-1 font-mono text-[10px] uppercase tracking-[0.08em] text-white hover:bg-red/90"
+                  >
+                    Trigger SOS
+                  </button>
+                ) : (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setConfirmSos(false)}
+                      className="border border-rule bg-white px-2.5 py-1 font-mono text-[10px] uppercase text-muted"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      disabled={submittingInc || !activeWorkspace}
+                      onClick={async () => {
+                        if (!activeWorkspace) return
+                        setSubmittingInc(true)
+                        const res = await submitIncident({
+                          workspaceId: activeWorkspace.id,
+                          category: 'sos_urgent',
+                          severity: 'critical',
+                          title: `Urgent SOS at ${activeWorkspace.name}`,
+                          description: `Triggered by ${actingMember.displayName} from Workstation Hub.`,
+                        })
+                        setSubmittingInc(false)
+                        setConfirmSos(false)
+                        if (res.ok) toast.error('SOS alert sent to site responders')
+                      }}
+                      className="bg-red px-3 py-1 font-mono text-[10px] uppercase tracking-[0.08em] text-white"
+                    >
+                      Confirm SOS
+                    </button>
+                  </div>
+                )}
+              </div>
+              <p className="text-[11px] text-muted">
+                Notifies site managers and safety officers immediately. For life-threatening emergencies, call local
+                emergency services first.
+              </p>
+            </div>
           </div>
         </SectionCard>
       </div>
+
+      <SectionCard title="Incident & Hazard Center" eyebrow="Structured safety reporting">
+        <div className="grid gap-5 lg:grid-cols-[1fr_1fr]">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault()
+              if (!activeWorkspace || !incTitle.trim() || !incDesc.trim()) return
+              setSubmittingInc(true)
+              const res = await submitIncident({
+                workspaceId: activeWorkspace.id,
+                category: incCategory,
+                severity: incSeverity,
+                title: incTitle.trim(),
+                description: incDesc.trim(),
+              })
+              setSubmittingInc(false)
+              if (res.ok) {
+                toast.success('Incident report submitted')
+                setIncTitle('')
+                setIncDesc('')
+              }
+            }}
+            className="space-y-2.5"
+          >
+            <div className="grid grid-cols-2 gap-2">
+              <select
+                value={incCategory}
+                onChange={(e) => setIncCategory(e.target.value as IncidentReport['category'])}
+                className="min-h-[38px] border border-rule bg-paper px-2.5 text-[13px] text-ink"
+              >
+                <option value="hazard">Hazard</option>
+                <option value="equipment">Equipment</option>
+                <option value="security">Security</option>
+                <option value="other">Other</option>
+              </select>
+              <select
+                value={incSeverity}
+                onChange={(e) => setIncSeverity(e.target.value as IncidentReport['severity'])}
+                className="min-h-[38px] border border-rule bg-paper px-2.5 text-[13px] text-ink"
+              >
+                <option value="low">Low severity</option>
+                <option value="medium">Medium severity</option>
+                <option value="high">High severity</option>
+                <option value="critical">Critical</option>
+              </select>
+            </div>
+            <input
+              type="text"
+              value={incTitle}
+              onChange={(e) => setIncTitle(e.target.value)}
+              placeholder="Incident summary (e.g. Wet floor in Bay 2)"
+              className="min-h-[38px] w-full border border-rule bg-paper px-3 text-[13px] text-ink"
+            />
+            <textarea
+              rows={2}
+              value={incDesc}
+              onChange={(e) => setIncDesc(e.target.value)}
+              placeholder="Location details and immediate risk…"
+              className="w-full border border-rule bg-paper p-2.5 text-[13px] text-ink"
+            />
+            <button
+              type="submit"
+              disabled={submittingInc || !activeWorkspace || !incTitle.trim() || !incDesc.trim()}
+              className="inline-flex min-h-[38px] items-center gap-1.5 bg-ink px-4 font-mono text-[10px] uppercase tracking-[0.08em] text-paper hover:bg-orange disabled:opacity-50"
+            >
+              <AlertTriangle className="size-3.5" /> Submit report
+            </button>
+          </form>
+
+          <div>
+            <div className="mono-label mb-2">Recent reports ({incidents.length})</div>
+            {incidents.length === 0 ? (
+              <p className="py-4 text-[13px] text-muted">No incidents reported.</p>
+            ) : (
+              <ul className="divide-y divide-rule">
+                {incidents.slice(0, 5).map((inc) => (
+                  <li key={inc.id} className="flex items-center justify-between gap-2 py-2.5">
+                    <div className="min-w-0">
+                      <div className="truncate text-[13px] font-medium text-ink">{inc.title}</div>
+                      <div className="font-mono text-[10px] uppercase text-muted">
+                        {inc.category.replace('_', ' ')} · {inc.severity}
+                      </div>
+                    </div>
+                    <Tag tone={inc.status === 'resolved' || inc.status === 'closed' ? 'green' : 'amber'}>
+                      {inc.status}
+                    </Tag>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      </SectionCard>
 
       <SectionCard
         title="Workstation Hub"

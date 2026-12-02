@@ -229,6 +229,50 @@ export default function ManagerShifts() {
           </div>
         )}
       </SectionCard>
+
+      <SectionCard title="Smart Coverage Radar" eyebrow="Eligible replacement candidates">
+        <div className="space-y-3">
+          {workspaces.map((ws) => {
+            const wsShiftsToday = upcomingShifts.filter((s) => s.workspaceId === ws.id && s.date === today)
+            const assignedToday = new Set(wsShiftsToday.map((s) => s.assignedMemberId).filter(Boolean))
+            const eligibleCandidates = members.filter((m) => {
+              if (!m.workspaceIds.includes(ws.id)) return false
+              if (assignedToday.has(m.id)) return false
+              const onLeave = leaveRequests.some(
+                (l) => l.employeeId === m.id && l.status === 'approved' && l.startDate <= today && l.endDate >= today,
+              )
+              return !onLeave
+            })
+            return (
+              <div key={ws.id} className="border border-rule bg-paper p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-[14px] font-medium text-ink">{ws.name}</div>
+                    <div className="font-mono text-[11px] text-muted">
+                      {wsShiftsToday.length} scheduled today · {eligibleCandidates.length} eligible backup(s)
+                    </div>
+                  </div>
+                  <Tag tone={wsShiftsToday.length === 0 ? 'amber' : 'green'}>
+                    {wsShiftsToday.length === 0 ? 'Uncovered today' : 'Covered'}
+                  </Tag>
+                </div>
+                {eligibleCandidates.length > 0 && (
+                  <div className="mt-2.5 flex flex-wrap gap-1.5">
+                    {eligibleCandidates.slice(0, 6).map((c) => (
+                      <span
+                        key={c.id}
+                        className="border border-rule bg-white px-2 py-0.5 font-mono text-[10px] text-ink-2"
+                      >
+                        {c.displayName} · {c.title}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      </SectionCard>
     </div>
   )
 }

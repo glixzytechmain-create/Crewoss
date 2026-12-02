@@ -227,6 +227,8 @@ export interface Workspace {
   timezone: string;
   operatingHours?: string;
   emergencyInfo?: string;
+  siteInstructions?: string;
+  operationalStatus?: 'normal' | 'restricted' | 'maintenance' | 'closed';
   imageUrl?: string;
   status: 'active' | 'inactive';
   geofences: GeofenceZone[];
@@ -515,6 +517,24 @@ export interface ShiftHandover {
   acknowledgedByMemberId?: string;
   acknowledgedByName?: string;
   acknowledgedAtIso?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface IncidentReport {
+  id: string;
+  orgId: string;
+  workspaceId: string;
+  reporterMemberId: string;
+  reporterName: string;
+  category: 'hazard' | 'equipment' | 'security' | 'sos_urgent' | 'other';
+  severity: 'low' | 'medium' | 'high' | 'critical';
+  title: string;
+  description: string;
+  status: 'submitted' | 'acknowledged' | 'investigating' | 'resolved' | 'closed';
+  responderMemberId?: string;
+  responderName?: string;
+  resolutionNotes?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }

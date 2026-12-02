@@ -41,6 +41,7 @@ import type {
   ChecklistItem,
   Department,
   GeofenceZone,
+  IncidentReport,
   LeaveCategory,
   LeaveLedgerEntry,
   LeaveRequest,
@@ -151,6 +152,7 @@ interface CrewOSContextValue {
   shifts: Shift[];
   shiftSwaps: ShiftSwapOffer[];
   handovers: ShiftHandover[];
+  incidents: IncidentReport[];
   tasks: Task[];
   channels: Channel[];
   resources: WorkstationResource[];
@@ -392,6 +394,24 @@ interface CrewOSContextValue {
   }) => Promise<void>;
   acknowledgeShiftHandover: (handoverId: string) => Promise<void>;
 
+  // Workspace DNA (ADV-02) & SOS / Incident Center (ADV-06)
+  updateWorkspaceDna: (
+    workspaceId: string,
+    patch: Partial<Pick<Workspace, 'operationalStatus' | 'siteInstructions' | 'operatingHours' | 'emergencyInfo'>>,
+  ) => Promise<void>;
+  submitIncident: (params: {
+    workspaceId: string;
+    category: IncidentReport['category'];
+    severity: IncidentReport['severity'];
+    title: string;
+    description: string;
+  }) => Promise<{ ok: boolean; incidentId?: string }>;
+  updateIncidentStatus: (
+    incidentId: string,
+    status: IncidentReport['status'],
+    resolutionNotes?: string,
+  ) => Promise<void>;
+
   // Tasks
   createTask: (params: {
     title: string;
@@ -578,6 +598,7 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
   const [shifts, setShifts] = useState<Shift[]>([]);
   const [shiftSwaps, setShiftSwaps] = useState<ShiftSwapOffer[]>([]);
   const [handovers, setHandovers] = useState<ShiftHandover[]>([]);
+  const [incidents, setIncidents] = useState<IncidentReport[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [channels, setChannels] = useState<Channel[]>([]);
   const [resources, setResources] = useState<WorkstationResource[]>([]);
@@ -893,6 +914,37 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
     if (!user || members.length === 0) return null;
     return members.find((m) => m.userId === user.uid && m.status === 'active') ?? null;
   }, [user, members]);
+
+  useEffect(() => {
+    if (!authReady || !user || !verifiedOrgId || !actingMember) {
+      setIncidents([]);
+      return;
+    }
+    const base = `orgs/${verifiedOrgId}/incidents`;
+    const isResponder =
+      actingMember.role === 'owner' ||
+      actingMember.role === 'admin' ||
+      actingMember.role === 'manager' ||
+      actingMember.role === 'safety_officer';
+    const q = isResponder
+      ? query(collection(db, base), where('orgId', '==', verifiedOrgId))
+      : query(
+          collection(db, base),
+          where('orgId', '==', verifiedOrgId),
+          where('reporterMemberId', '==', actingMember.id),
+        );
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        setIncidents(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<IncidentReport, 'id'>) })));
+      },
+      (err) => {
+        if (!auth.currentUser) return;
+        console.warn('Incidents listener warning:', err.message);
+      },
+    );
+    return () => unsub();
+  }, [authReady, user, verifiedOrgId, actingMember]);
 
   const isAdmin = useMemo(
     () => actingMember?.role === 'owner' || actingMember?.role === 'admin',
@@ -3467,6 +3519,95 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
     [actingMember, activeOrgId],
   );
 
+  const updateWorkspaceDna = useCallback(
+    async (
+      workspaceId: string,
+      patch: Partial<Pick<Workspace, 'operationalStatus' | 'siteInstructions' | 'operatingHours' | 'emergencyInfo'>>,
+    ) => {
+      if (!actingMember || !activeOrgId) return;
+      const path = `orgs/${activeOrgId}/workspaces/${workspaceId}`;
+      try {
+        await updateDoc(doc(db, path), { ...patch, updatedAt: serverTimestamp() });
+        await writeAuditLog({
+          action: 'workspace.dna_updated',
+          targetType: 'workspace',
+          targetId: workspaceId,
+          summary: `${actingMember.displayName} updated Workspace DNA settings.`,
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, path);
+      }
+    },
+    [actingMember, activeOrgId, writeAuditLog],
+  );
+
+  const submitIncident = useCallback(
+    async (params: {
+      workspaceId: string;
+      category: IncidentReport['category'];
+      severity: IncidentReport['severity'];
+      title: string;
+      description: string;
+    }): Promise<{ ok: boolean; incidentId?: string }> => {
+      if (!actingMember || !activeOrgId) return { ok: false };
+      const incidentId = makeId('inc');
+      const path = `orgs/${activeOrgId}/incidents/${incidentId}`;
+      try {
+        await setDoc(doc(db, path), {
+          id: incidentId,
+          orgId: activeOrgId,
+          workspaceId: params.workspaceId,
+          reporterMemberId: actingMember.id,
+          reporterName: actingMember.displayName,
+          category: params.category,
+          severity: params.severity,
+          title: params.title.trim().slice(0, 120),
+          description: params.description.trim().slice(0, 800),
+          status: 'submitted',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        await writeAuditLog({
+          action: params.category === 'sos_urgent' ? 'incident.sos_triggered' : 'incident.submitted',
+          targetType: 'incident',
+          targetId: incidentId,
+          summary: `${actingMember.displayName} reported ${params.severity} ${params.category}: ${params.title}`,
+          severity: params.severity === 'critical' || params.severity === 'high' ? 'security' : 'warning',
+        });
+        return { ok: true, incidentId };
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, path);
+        return { ok: false };
+      }
+    },
+    [actingMember, activeOrgId, writeAuditLog],
+  );
+
+  const updateIncidentStatus = useCallback(
+    async (incidentId: string, status: IncidentReport['status'], resolutionNotes?: string) => {
+      if (!actingMember || !activeOrgId) return;
+      const path = `orgs/${activeOrgId}/incidents/${incidentId}`;
+      try {
+        await updateDoc(doc(db, path), {
+          status,
+          responderMemberId: actingMember.id,
+          responderName: actingMember.displayName,
+          ...(resolutionNotes?.trim() ? { resolutionNotes: resolutionNotes.trim().slice(0, 400) } : {}),
+          updatedAt: serverTimestamp(),
+        });
+        await writeAuditLog({
+          action: `incident.${status}`,
+          targetType: 'incident',
+          targetId: incidentId,
+          summary: `${actingMember.displayName} marked incident ${incidentId} as ${status}.`,
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, path);
+      }
+    },
+    [actingMember, activeOrgId, writeAuditLog],
+  );
+
   const reportBrokenResource = useCallback(
     async (resourceId: string) => {
       if (!activeOrgId) return;
@@ -3518,6 +3659,7 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
     shifts,
     shiftSwaps,
     handovers,
+    incidents,
     tasks,
     channels,
     resources,
@@ -3571,6 +3713,9 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
     cancelShiftSwap,
     submitShiftHandover,
     acknowledgeShiftHandover,
+    updateWorkspaceDna,
+    submitIncident,
+    updateIncidentStatus,
     createTask,
     updateTaskProgress,
     canModerateChannel,
