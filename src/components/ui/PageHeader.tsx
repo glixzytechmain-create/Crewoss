@@ -53,7 +53,7 @@ export function Stat({
   return (
     <div className={cn('border border-rule bg-white p-4', className)}>
       <div className="mono-label !text-[9px]">{label}</div>
-      <div className={cn('mt-2 font-display text-[30px] font-extrabold leading-none tracking-[-0.03em]', toneClass)}>
+      <div className={cn('mt-2 font-display text-2xl font-extrabold leading-none tracking-[-0.03em] sm:text-[30px]', toneClass)}>
         {value}
       </div>
       {sub && <div className="mt-2 font-mono text-[10px] text-muted">{sub}</div>}

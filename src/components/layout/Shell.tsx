@@ -157,8 +157,8 @@ export default function Shell({ surface }: { surface: Surface }) {
           </div>
         </div>
 
-        <main className="flex-1 overflow-y-auto px-4 py-5 pb-24 sm:px-6 md:px-8 md:py-7 md:pb-8">
-          <div className="mx-auto max-w-[1160px]">
+        <main className="flex-1 overflow-y-auto overflow-x-hidden px-4 py-5 pb-24 sm:px-6 md:px-8 md:py-7 md:pb-8">
+          <div className="mx-auto w-full max-w-[1160px] 2xl:max-w-[1360px]">
             <AnimatePresence mode="wait">
               <motion.div
                 key={loc.pathname}
@@ -179,7 +179,7 @@ export default function Shell({ surface }: { surface: Surface }) {
           className="fixed inset-x-0 bottom-0 z-30 flex border-t border-rule bg-paper/95 backdrop-blur md:hidden"
         >
           {mobileItems.map(({ label, to, icon: Icon }) => (
-            <NavLink key={to} to={to} className="flex-1" onClick={() => setMoreOpen(false)}>
+            <NavLink key={to} to={to} className="min-w-0 flex-1" onClick={() => setMoreOpen(false)}>
               {({ isActive }) => (
                 <div
                   className={cn(
@@ -214,7 +214,7 @@ export default function Shell({ surface }: { surface: Surface }) {
         {moreOpen && (
           <div className="fixed inset-0 z-40 bg-ink/40 md:hidden" onClick={() => setMoreOpen(false)}>
             <div
-              className="fixed inset-x-0 bottom-[53px] border-t border-rule bg-paper p-4 shadow-lg"
+              className="fixed inset-x-0 bottom-[53px] max-h-[70vh] overflow-y-auto border-t border-rule bg-paper p-4 shadow-lg"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="mb-3 flex items-center justify-between">

@@ -32,6 +32,9 @@
     text-rendering: optimizeLegibility;
     scroll-behavior: smooth;
   }
+  html, body {
+    overflow-x: hidden;
+  }
   body {
     @apply bg-paper text-ink font-sans;
     font-feature-settings: "cv02", "cv03", "cv04", "ss01";
