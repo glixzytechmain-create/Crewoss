@@ -1,6 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { addDoc, collection, onSnapshot, query, serverTimestamp, where } from 'firebase/firestore'
-import { Hash, ListPlus, Lock, Pin, Plus, Send, Settings2, Trash2 } from 'lucide-react'
+import {
+  addDoc,
+  arrayUnion,
+  collection,
+  doc,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  updateDoc,
+  where,
+} from 'firebase/firestore'
+import { Flag, Hash, ListPlus, Lock, MessageSquarePlus, Pin, Plus, Send, Settings2, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { PageHeader } from '@/components/ui/PageHeader'
 import { StatusDot, Tag } from '@/components/ui/StatusDot'
@@ -112,6 +122,8 @@ export default function EmployeeChat() {
   const [sending, setSending] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
   const [showNewChannel, setShowNewChannel] = useState(false)
+  const [showNewDm, setShowNewDm] = useState(false)
+  const [dmMemberIds, setDmMemberIds] = useState<string[]>([])
   const [newName, setNewName] = useState('')
   const [newKind, setNewKind] = useState<'workspace' | 'department' | 'announcement'>('workspace')
   const [newScopeId, setNewScopeId] = useState('')
@@ -251,6 +263,44 @@ export default function EmployeeChat() {
     setShowNewChannel(false)
   }
 
+  const handleCreateDm = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (dmMemberIds.length === 0) return
+    const names = dmMemberIds
+      .map((id) => members.find((m) => m.id === id)?.displayName.split(' ')[0] ?? 'Crew')
+      .slice(0, 3)
+      .join('-')
+    await createChannel({
+      name: `dm-${names}`,
+      kind: 'direct',
+      description: `Direct conversation`,
+      memberIds: dmMemberIds,
+    })
+    setDmMemberIds([])
+    setShowNewDm(false)
+    toast.success('Direct message created')
+  }
+
+  const handleToggleReaction = async (m: ChannelMessage, emoji: string) => {
+    if (!activeChannel) return
+    const current = m.reactions ?? {}
+    const list = current[emoji] ?? []
+    const nextList = list.includes(actingMember.id)
+      ? list.filter((id) => id !== actingMember.id)
+      : [...list, actingMember.id]
+    await updateDoc(doc(db, 'orgs', org.id, 'channels', activeChannel.id, 'messages', m.id), {
+      reactions: { ...current, [emoji]: nextList },
+    })
+  }
+
+  const handleReportMessage = async (m: ChannelMessage) => {
+    if (!activeChannel) return
+    await updateDoc(doc(db, 'orgs', org.id, 'channels', activeChannel.id, 'messages', m.id), {
+      reportedBy: arrayUnion(actingMember.id),
+    })
+    toast.success('Message flagged for moderator review')
+  }
+
   return (
     <div className="space-y-5">
       <PageHeader
@@ -258,7 +308,14 @@ export default function EmployeeChat() {
         title="Team Chat"
         meta={`${visibleChannels.length} channel${visibleChannels.length === 1 ? '' : 's'} · Workspace & Department rooms`}
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowNewDm((v) => !v)}
+              className="inline-flex min-h-[36px] items-center gap-1.5 border border-rule-2 bg-white px-3 font-mono text-[10px] uppercase tracking-[0.08em] text-ink hover:border-ink"
+            >
+              <MessageSquarePlus className="size-3.5 text-orange" /> Direct Message
+            </button>
             {(isAdmin || actingMember.role === 'manager') && (
               <>
                 <button
@@ -280,6 +337,43 @@ export default function EmployeeChat() {
           </div>
         }
       />
+
+      {showNewDm && (
+        <form onSubmit={(e) => void handleCreateDm(e)} className="border border-rule bg-white p-4 space-y-3">
+          <div className="mono-label">Start Direct or Group Message</div>
+          <div className="flex flex-wrap gap-2">
+            {members
+              .filter((m) => m.id !== actingMember.id)
+              .map((m) => {
+                const selected = dmMemberIds.includes(m.id)
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() =>
+                      setDmMemberIds((prev) =>
+                        prev.includes(m.id) ? prev.filter((id) => id !== m.id) : [...prev, m.id],
+                      )
+                    }
+                    className={cn(
+                      'border px-2.5 py-1 text-[12px]',
+                      selected ? 'border-ink bg-ink text-paper' : 'border-rule bg-paper text-ink',
+                    )}
+                  >
+                    {m.displayName}
+                  </button>
+                )
+              })}
+          </div>
+          <button
+            type="submit"
+            disabled={dmMemberIds.length === 0}
+            className="min-h-[38px] bg-ink px-4 font-mono text-[10px] uppercase tracking-[0.1em] text-paper hover:bg-orange disabled:opacity-50"
+          >
+            Open DM ({dmMemberIds.length})
+          </button>
+        </form>
+      )}
 
       {showNewChannel && (
         <form onSubmit={(e) => void handleCreateChannel(e)} className="border border-rule bg-white p-4">
@@ -498,45 +592,78 @@ export default function EmployeeChat() {
                           )}
                           <span className="font-mono text-[10px] text-muted">{formatMessageTime(m.createdAt)}</span>
                           {m.pinned && <Tag tone="orange">Pinned</Tag>}
+                          {canModActive && m.reportedBy && m.reportedBy.length > 0 && (
+                            <Tag tone="red">Reported ({m.reportedBy.length})</Tag>
+                          )}
                         </div>
                         <p className="mt-0.5 text-[13px] leading-relaxed text-ink-2">{m.body}</p>
+                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                          {(['👍', '✅', '👀'] as const).map((emoji) => {
+                            const count = m.reactions?.[emoji]?.length ?? 0
+                            const reacted = m.reactions?.[emoji]?.includes(actingMember.id) ?? false
+                            return (
+                              <button
+                                key={emoji}
+                                type="button"
+                                onClick={() => void handleToggleReaction(m, emoji)}
+                                className={cn(
+                                  'inline-flex items-center gap-1 border px-1.5 py-0.5 text-[11px] transition-colors',
+                                  reacted
+                                    ? 'border-orange bg-orange/10 text-ink'
+                                    : count > 0
+                                      ? 'border-rule bg-paper-2 text-ink-2'
+                                      : 'border-transparent text-muted opacity-0 group-hover:opacity-100 hover:border-rule',
+                                )}
+                              >
+                                <span>{emoji}</span>
+                                {count > 0 && <span className="font-mono text-[10px]">{count}</span>}
+                              </button>
+                            )
+                          })}
+                        </div>
                       </div>
 
-                      {(canModActive || canDraftTask) && (
-                        <div className="flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
-                          {canDraftTask && (
+                      <div className="flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+                        <button
+                          type="button"
+                          title="Report message"
+                          onClick={() => void handleReportMessage(m)}
+                          className="p-1 text-muted hover:text-amber"
+                        >
+                          <Flag className="size-3.5" />
+                        </button>
+                        {canDraftTask && (
+                          <button
+                            type="button"
+                            title="Draft task from message"
+                            disabled={draftingTask}
+                            onClick={() => void handleDraftTaskFromMessage(m.body)}
+                            className="p-1 text-muted hover:text-ink"
+                          >
+                            <ListPlus className="size-3.5" />
+                          </button>
+                        )}
+                        {canModActive && (
+                          <>
                             <button
                               type="button"
-                              title="Draft task from message"
-                              disabled={draftingTask}
-                              onClick={() => void handleDraftTaskFromMessage(m.body)}
-                              className="p-1 text-muted hover:text-ink"
+                              title={m.pinned ? 'Unpin' : 'Pin message'}
+                              onClick={() => void togglePinMessage(activeChannel.id, m.id, !m.pinned)}
+                              className="p-1 text-muted hover:text-orange"
                             >
-                              <ListPlus className="size-3.5" />
+                              <Pin className="size-3.5" />
                             </button>
-                          )}
-                          {canModActive && (
-                            <>
-                              <button
-                                type="button"
-                                title={m.pinned ? 'Unpin' : 'Pin message'}
-                                onClick={() => void togglePinMessage(activeChannel.id, m.id, !m.pinned)}
-                                className="p-1 text-muted hover:text-orange"
-                              >
-                                <Pin className="size-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                title="Remove message"
-                                onClick={() => void moderateDeleteMessage(activeChannel.id, m.id)}
-                                className="p-1 text-muted hover:text-red"
-                              >
-                                <Trash2 className="size-3.5" />
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      )}
+                            <button
+                              type="button"
+                              title="Remove message"
+                              onClick={() => void moderateDeleteMessage(activeChannel.id, m.id)}
+                              className="p-1 text-muted hover:text-red"
+                            >
+                              <Trash2 className="size-3.5" />
+                            </button>
+                          </>
+                        )}
+                      </div>
                     </div>
                   ))
                 )}

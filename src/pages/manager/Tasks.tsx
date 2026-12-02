@@ -19,9 +19,21 @@ export default function ManagerTasks() {
   const [dueDate, setDueDate] = useState(() => new Date().toISOString().slice(0, 10))
   const [checklistText, setChecklistText] = useState('')
   const [saving, setSaving] = useState(false)
+  const [statusFilter, setStatusFilter] = useState<'all' | 'submitted' | 'overdue' | 'rework'>('all')
 
+  const today = new Date().toISOString().slice(0, 10)
   const memberMap = useMemo(() => new Map(members.map((m) => [m.id, m])), [members])
   const workspaceMap = useMemo(() => new Map(workspaces.map((w) => [w.id, w])), [workspaces])
+
+  const isOverdue = (t: Task) => t.dueDate < today && t.status !== 'verified' && t.status !== 'submitted'
+  const filteredTasks = useMemo(() => {
+    return tasks.filter((t) => {
+      if (statusFilter === 'submitted') return t.status === 'submitted'
+      if (statusFilter === 'rework') return t.status === 'rework'
+      if (statusFilter === 'overdue') return isOverdue(t)
+      return true
+    })
+  }, [tasks, statusFilter, today])
 
   const completedCount = tasks.filter((t) => t.status === 'submitted' || t.status === 'verified').length
 
@@ -152,15 +164,36 @@ export default function ManagerTasks() {
         </SectionCard>
       )}
 
-      <SectionCard title="All site tasks" eyebrow="Checklist & verification">
-        {tasks.length === 0 ? (
-          <p className="py-6 text-center text-[13px] text-muted">No tasks created yet.</p>
+      <SectionCard
+        title="All site tasks"
+        eyebrow="Checklist & verification"
+        action={
+          <div className="flex border border-rule bg-paper">
+            {(['all', 'submitted', 'overdue', 'rework'] as const).map((f) => (
+              <button
+                key={f}
+                type="button"
+                onClick={() => setStatusFilter(f)}
+                className={cn(
+                  'px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.08em]',
+                  statusFilter === f ? 'bg-ink text-paper' : 'text-muted hover:text-ink',
+                )}
+              >
+                {f}
+              </button>
+            ))}
+          </div>
+        }
+      >
+        {filteredTasks.length === 0 ? (
+          <p className="py-6 text-center text-[13px] text-muted">No tasks match this filter.</p>
         ) : (
           <ul className="divide-y divide-rule">
-            {tasks.map((t) => {
+            {filteredTasks.map((t) => {
               const emp = memberMap.get(t.assigneeMemberId)
               const site = workspaceMap.get(t.workspaceId)
               const done = t.status === 'submitted' || t.status === 'verified'
+              const overdue = isOverdue(t)
               return (
                 <li key={t.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
                   <div className="min-w-0 flex-1">
@@ -173,6 +206,7 @@ export default function ManagerTasks() {
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
+                    {overdue && <Tag tone="red">Overdue</Tag>}
                     {(t.priority === 'high' || t.priority === 'urgent') && (
                       <Tag tone={t.priority === 'urgent' ? 'red' : 'orange'}>{t.priority}</Tag>
                     )}

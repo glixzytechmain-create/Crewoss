@@ -398,6 +398,7 @@ interface CrewOSContextValue {
     description: string;
     scopeId?: string;
     workspaceId?: string;
+    memberIds?: string[];
   }) => Promise<void>;
   updateChannelSettings: (
     channelId: string,
@@ -3006,6 +3007,7 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
       description: string;
       scopeId?: string;
       workspaceId?: string;
+      memberIds?: string[];
     }) => {
       if (!actingMember || !activeOrgId) return;
       const chId = makeId('ch');
@@ -3023,7 +3025,10 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
             params.kind === 'announcement'
               ? ['owner', 'admin', 'manager']
               : ['owner', 'admin', 'manager', 'employee', 'safety_officer'],
-          memberIds: members.filter((m) => m.status === 'active').map((m) => m.id).slice(0, 50),
+          memberIds:
+            params.memberIds && params.memberIds.length > 0
+              ? Array.from(new Set([actingMember.id, ...params.memberIds]))
+              : members.filter((m) => m.status === 'active').map((m) => m.id).slice(0, 50),
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });

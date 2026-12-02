@@ -1,20 +1,32 @@
 import { useMemo, useState } from 'react'
-import { ExternalLink, Flag, MapPin, Plus, ShieldAlert } from 'lucide-react'
+import { ExternalLink, Eye, Flag, MapPin, Plus, Power, Search, ShieldAlert } from 'lucide-react'
 import { PageHeader, SectionCard } from '@/components/ui/PageHeader'
 import { Tag } from '@/components/ui/StatusDot'
 import { GeofenceMap } from '@/components/product/GeofenceMap'
 import { useCrewOS } from '@/context/CrewOSContext'
-import type { WorkstationResource } from '@/types/crewos'
+import type { OrgRole, WorkstationResource } from '@/types/crewos'
 
 export default function EmployeeWorkstation() {
-  const { actingMember, isAdmin, hasPerk, workspaces, resources, members, createResource, reportBrokenResource } =
-    useCrewOS()
+  const {
+    actingMember,
+    isAdmin,
+    hasPerk,
+    workspaces,
+    resources,
+    members,
+    createResource,
+    toggleResourceActive,
+    reportBrokenResource,
+  } = useCrewOS()
   const [reportedId, setReportedId] = useState<string | null>(null)
+  const [search, setSearch] = useState('')
+  const [collectionFilter, setCollectionFilter] = useState('all')
+  const [previewRole, setPreviewRole] = useState<'actual' | OrgRole>('actual')
   const [showAdd, setShowAdd] = useState(false)
   const [resTitle, setResTitle] = useState('')
   const [resType, setResType] = useState<WorkstationResource['resourceType']>('sop')
   const [resDest, setResDest] = useState('')
-  const resCollection = 'Operations'
+  const [resCollection, setResCollection] = useState('Operations')
   const [resScope, setResScope] = useState<WorkstationResource['visibilityScope']>('org')
   const [savingRes, setSavingRes] = useState(false)
 
@@ -31,10 +43,23 @@ export default function EmployeeWorkstation() {
     )
   }, [actingMember, members])
 
+  const canManageHub = isAdmin || actingMember?.role === 'manager' || hasPerk('manage_hub')
+  const effectiveRole = previewRole === 'actual' ? actingMember?.role : previewRole
+
+  const collections = useMemo(() => {
+    const set = new Set(resources.map((r) => r.collectionName || 'General'))
+    return ['all', ...Array.from(set)]
+  }, [resources])
+
   const visibleResources = useMemo(() => {
     if (!actingMember) return []
+    const q = search.trim().toLowerCase()
+    const todayIso = new Date().toISOString().slice(0, 10)
     return resources.filter((r) => {
-      if (!r.active) return false
+      if (!r.active && !canManageHub) return false
+      if (!canManageHub && r.expiresAt && r.expiresAt < todayIso) return false
+      if (collectionFilter !== 'all' && (r.collectionName || 'General') !== collectionFilter) return false
+      if (q && !r.title.toLowerCase().includes(q) && !(r.description ?? '').toLowerCase().includes(q)) return false
       if (r.visibilityScope === 'org') return true
       if (r.visibilityScope === 'workspace') {
         return r.visibilityTargets.some((id) => actingMember.workspaceIds.includes(id))
@@ -43,18 +68,16 @@ export default function EmployeeWorkstation() {
         return r.visibilityTargets.some((id) => actingMember.teamIds.includes(id))
       }
       if (r.visibilityScope === 'role') {
-        return r.visibilityTargets.includes(actingMember.role)
+        return !!effectiveRole && r.visibilityTargets.includes(effectiveRole)
       }
       return true
     })
-  }, [actingMember, resources])
+  }, [actingMember, resources, canManageHub, collectionFilter, search, effectiveRole])
 
   const handleReportBroken = async (id: string) => {
     await reportBrokenResource(id)
     setReportedId(id)
   }
-
-  const canManageHub = isAdmin || actingMember?.role === 'manager' || hasPerk('manage_hub')
 
   const handleCreateResource = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -157,23 +180,70 @@ export default function EmployeeWorkstation() {
         eyebrow="SOPs, links & forms"
         action={
           canManageHub ? (
-            <button
-              type="button"
-              onClick={() => setShowAdd((v) => !v)}
-              className="inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-[0.08em] text-orange hover:underline"
-            >
-              <Plus className="size-3" /> Add resource
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="inline-flex items-center gap-1.5 font-mono text-[10px] uppercase text-muted">
+                <Eye className="size-3" />
+                <select
+                  aria-label="Preview role"
+                  value={previewRole}
+                  onChange={(e) => setPreviewRole(e.target.value as 'actual' | OrgRole)}
+                  className="border border-rule bg-paper px-2 py-1 text-[10px] uppercase text-ink"
+                >
+                  <option value="actual">My view</option>
+                  <option value="employee">Preview: Employee</option>
+                  <option value="manager">Preview: Manager</option>
+                </select>
+              </label>
+              <button
+                type="button"
+                onClick={() => setShowAdd((v) => !v)}
+                className="inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-[0.08em] text-orange hover:underline"
+              >
+                <Plus className="size-3" /> Add resource
+              </button>
+            </div>
           ) : undefined
         }
       >
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <div className="relative flex-1 min-w-[180px]">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted" />
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search SOPs, links, forms…"
+              className="min-h-[36px] w-full border border-rule bg-paper pl-8 pr-3 text-[12px] text-ink"
+            />
+          </div>
+          <select
+            aria-label="Filter collection"
+            value={collectionFilter}
+            onChange={(e) => setCollectionFilter(e.target.value)}
+            className="min-h-[36px] border border-rule bg-paper px-2.5 font-mono text-[11px] text-ink"
+          >
+            {collections.map((c) => (
+              <option key={c} value={c}>
+                {c === 'all' ? 'All collections' : c}
+              </option>
+            ))}
+          </select>
+        </div>
+
         {showAdd && canManageHub && (
-          <form onSubmit={(e) => void handleCreateResource(e)} className="mb-4 grid gap-2.5 border border-rule bg-paper-2 p-3 sm:grid-cols-2 lg:grid-cols-5">
+          <form onSubmit={(e) => void handleCreateResource(e)} className="mb-4 grid gap-2.5 border border-rule bg-paper-2 p-3 sm:grid-cols-2 lg:grid-cols-6">
             <input
               type="text"
               value={resTitle}
               onChange={(e) => setResTitle(e.target.value)}
               placeholder="Title (e.g. Opening Checklist)"
+              className="min-h-[38px] border border-rule bg-white px-2.5 text-[13px] text-ink"
+            />
+            <input
+              type="text"
+              value={resCollection}
+              onChange={(e) => setResCollection(e.target.value)}
+              placeholder="Collection (e.g. Safety)"
               className="min-h-[38px] border border-rule bg-white px-2.5 text-[13px] text-ink"
             />
             <select
@@ -222,12 +292,23 @@ export default function EmployeeWorkstation() {
                   <div className="flex items-center gap-2">
                     <span className="text-[14px] font-medium text-ink">{r.title}</span>
                     <Tag tone={r.pinned ? 'orange' : 'muted'}>{r.resourceType}</Tag>
+                    {!r.active && <Tag tone="muted">Disabled</Tag>}
+                    {r.expiresAt && <Tag tone="amber">Exp {r.expiresAt}</Tag>}
                     {r.brokenReported && <Tag tone="red">Broken reported</Tag>}
                   </div>
                   {r.description && <p className="mt-0.5 text-[12px] text-muted">{r.description}</p>}
                   <div className="mt-0.5 font-mono text-[10px] text-muted">{r.collectionName}</div>
                 </div>
                 <div className="flex items-center gap-2">
+                  {canManageHub && (
+                    <button
+                      type="button"
+                      onClick={() => void toggleResourceActive(r.id, !r.active)}
+                      className="inline-flex min-h-[34px] items-center gap-1 border border-rule px-2.5 font-mono text-[10px] uppercase tracking-[0.08em] text-muted hover:text-ink"
+                    >
+                      <Power className="size-3" /> {r.active ? 'Disable' : 'Enable'}
+                    </button>
+                  )}
                   {r.destination && (
                     <a
                       href={r.destination.startsWith('http') ? r.destination : '#'}

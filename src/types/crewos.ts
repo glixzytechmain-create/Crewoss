@@ -418,6 +418,8 @@ export interface ChannelMessage {
   pinned: boolean;
   deleted?: boolean;
   moderatedBy?: string;
+  reactions?: Record<string, string[]>;
+  reportedBy?: string[];
   createdAt?: unknown;
 }
 

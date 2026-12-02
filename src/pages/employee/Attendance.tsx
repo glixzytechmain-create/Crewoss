@@ -693,6 +693,19 @@ export default function Attendance() {
                 <p className="mt-2 flex items-center justify-center gap-1.5 font-mono text-[9px] uppercase tracking-[0.1em] text-muted">
                   <Lock className="size-3" /> Single use · 60-second window · 3 attempts max
                 </p>
+                {challengeId && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={async () => {
+                      await updateManagerKeyRequest(challengeId, { status: 'escalated' })
+                      setError('Escalated to backup manager / admin review.')
+                    }}
+                    className="mt-3 w-full text-center font-mono text-[10px] uppercase tracking-[0.08em] text-orange hover:underline disabled:opacity-50"
+                  >
+                    Manager unavailable? Escalate to backup / admin
+                  </button>
+                )}
               </div>
             )}
 

@@ -6,7 +6,8 @@ import { Tag } from '@/components/ui/StatusDot'
 import { useCrewOS } from '@/context/CrewOSContext'
 
 export default function ManagerShifts() {
-  const { shifts, members, workspaces, teams, attendanceSessions, createShift, updateShiftStatus } = useCrewOS()
+  const { shifts, members, workspaces, teams, attendanceSessions, leaveRequests, createShift, updateShiftStatus } =
+    useCrewOS()
 
   const today = new Date().toISOString().slice(0, 10)
   const [showCreate, setShowCreate] = useState(false)
@@ -42,6 +43,29 @@ export default function ManagerShifts() {
     const wsId = workspaceId || workspaces[0]?.id
     const empId = assignedMemberId || members[0]?.id
     if (!wsId || !empId || !title.trim()) return
+
+    const leaveConflict = leaveRequests.find(
+      (l) => l.employeeId === empId && l.status === 'approved' && l.startDate <= date && l.endDate >= date,
+    )
+    if (leaveConflict) {
+      toast.error(`${memberMap.get(empId)?.displayName ?? 'Employee'} has approved leave on ${date}.`)
+      return
+    }
+
+    const overlapConflict = shifts.find(
+      (s) =>
+        s.assignedMemberId === empId &&
+        s.date === date &&
+        s.status !== 'cancelled' &&
+        s.startTime < endTime &&
+        s.endTime > startTime,
+    )
+    if (overlapConflict) {
+      toast.error(
+        `Overlapping shift on ${date} (${overlapConflict.startTime}–${overlapConflict.endTime}).`,
+      )
+      return
+    }
 
     setSaving(true)
     try {

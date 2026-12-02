@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { ArrowUpRight, Loader2, Lock, RefreshCw, Send, Sparkles } from 'lucide-react'
+import { ArrowUpRight, Check, Copy, Loader2, Lock, RefreshCw, Send, Sparkles } from 'lucide-react'
 import { PageHeader, SectionCard } from '@/components/ui/PageHeader'
 import { StatusDot, Tag } from '@/components/ui/StatusDot'
 import { useCrewOS } from '@/context/CrewOSContext'
@@ -30,15 +30,28 @@ export default function Copilot() {
   const [askResult, setAskResult] = useState<AskCrewResult | null>(null)
   const [brief, setBrief] = useState<ShiftBriefResponse | null>(null)
   const [briefLoading, setBriefLoading] = useState(false)
+  const [briefGeneratedAt, setBriefGeneratedAt] = useState<string | null>(null)
+  const [copiedBrief, setCopiedBrief] = useState(false)
+  const [scopeWsId, setScopeWsId] = useState<string>('all')
+  const [scopeDate, setScopeDate] = useState<string>(() => new Date().toISOString().slice(0, 10))
 
-  const today = new Date().toISOString().slice(0, 10)
+  const today = scopeDate
   const memberMap = useMemo(() => new Map(members.map((m) => [m.id, m])), [members])
 
   const evidence = useMemo(() => {
-    const todayShifts = shifts.filter((s) => s.date === today && s.status !== 'cancelled')
+    const todayShifts = shifts.filter(
+      (s) =>
+        s.date === today &&
+        s.status !== 'cancelled' &&
+        (scopeWsId === 'all' || s.workspaceId === scopeWsId),
+    )
     const activeEmpIds = new Set(
       attendanceSessions
-        .filter((s) => s.status === 'checked_in' || s.status === 'on_break')
+        .filter(
+          (s) =>
+            (s.status === 'checked_in' || s.status === 'on_break') &&
+            (scopeWsId === 'all' || s.workspaceId === scopeWsId),
+        )
         .map((s) => s.employeeId),
     )
     const missingStaff = todayShifts
@@ -48,17 +61,24 @@ export default function Copilot() {
       .filter((l) => l.status === 'approved' && l.startDate <= today && l.endDate >= today)
       .map((l) => l.employeeName)
     const openTasksList = tasks
-      .filter((t) => t.status === 'open' || t.status === 'in_progress' || t.status === 'rework')
+      .filter(
+        (t) =>
+          (t.status === 'open' || t.status === 'in_progress' || t.status === 'rework') &&
+          (scopeWsId === 'all' || t.workspaceId === scopeWsId),
+      )
       .map((t) => ({
         title: t.title,
         priority: t.priority,
         assigneeName: memberMap.get(t.assigneeMemberId)?.displayName ?? 'Unassigned',
       }))
-    const geofenceDenials = attendanceEvents.filter((e) => e.eventType === 'geofence_denied').length
+    const geofenceDenials = attendanceEvents.filter(
+      (e) => e.eventType === 'geofence_denied' && (scopeWsId === 'all' || e.workspaceId === scopeWsId),
+    ).length
     const pendingLeaveCount = leaveRequests.filter((l) => l.status === 'pending').length
+    const selectedWsName = workspaces.find((w) => w.id === scopeWsId)?.name
 
     return {
-      scopeLabel: workspaces.map((w) => w.name).join(', ') || 'All Workspaces',
+      scopeLabel: selectedWsName || workspaces.map((w) => w.name).join(', ') || 'All Workspaces',
       date: today,
       counts: {
         scheduled: todayShifts.length,
@@ -112,9 +132,18 @@ export default function Copilot() {
       })
       const json = (await res.json()) as ShiftBriefResponse
       setBrief(json)
+      setBriefGeneratedAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))
     } finally {
       setBriefLoading(false)
     }
+  }
+
+  async function handleCopyBrief() {
+    if (!brief) return
+    const text = `CrewOS Shift Brief (${evidence.scopeLabel} · ${today})\n${brief.summary}\nScheduled: ${brief.workforceStatus.scheduled} | Checked in: ${brief.workforceStatus.checkedIn} | Missing/Late: ${brief.workforceStatus.missingOrLate} | On leave: ${brief.workforceStatus.onLeave} | Open tasks: ${brief.workforceStatus.openTasks}`
+    await navigator.clipboard.writeText(text)
+    setCopiedBrief(true)
+    window.setTimeout(() => setCopiedBrief(false), 2000)
   }
 
   return (
@@ -239,20 +268,52 @@ export default function Copilot() {
         </div>
 
         <div className="docket overflow-hidden">
-          <div className="flex items-center justify-between border-b border-rule px-4 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rule px-4 py-3">
             <div>
               <div className="mono-label">Daily Shift Brief</div>
               <div className="text-[12px] text-muted">{evidence.scopeLabel}</div>
             </div>
-            <button
-              type="button"
-              disabled={briefLoading}
-              onClick={() => void generateBrief()}
-              className="inline-flex min-h-[36px] items-center gap-1.5 bg-ink px-3 font-mono text-[10px] uppercase tracking-[0.1em] text-paper hover:bg-orange disabled:opacity-50"
-            >
-              <RefreshCw className={briefLoading ? 'size-3 animate-spin' : 'size-3'} />
-              {briefLoading ? 'Generating…' : brief ? 'Refresh brief' : 'Generate brief'}
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label="Brief workspace scope"
+                value={scopeWsId}
+                onChange={(e) => setScopeWsId(e.target.value)}
+                className="min-h-[34px] border border-rule bg-paper px-2 font-mono text-[10px] text-ink"
+              >
+                <option value="all">All sites</option>
+                {workspaces.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.name}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="date"
+                aria-label="Brief date"
+                value={scopeDate}
+                onChange={(e) => setScopeDate(e.target.value)}
+                className="min-h-[34px] border border-rule bg-paper px-2 font-mono text-[10px] text-ink"
+              />
+              {brief && (
+                <button
+                  type="button"
+                  onClick={() => void handleCopyBrief()}
+                  className="inline-flex min-h-[34px] items-center gap-1 border border-rule-2 bg-white px-2.5 font-mono text-[10px] uppercase text-ink hover:border-ink"
+                >
+                  {copiedBrief ? <Check className="size-3 text-green" /> : <Copy className="size-3" />}
+                  {copiedBrief ? 'Copied' : 'Copy'}
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={briefLoading}
+                onClick={() => void generateBrief()}
+                className="inline-flex min-h-[34px] items-center gap-1.5 bg-ink px-3 font-mono text-[10px] uppercase tracking-[0.1em] text-paper hover:bg-orange disabled:opacity-50"
+              >
+                <RefreshCw className={briefLoading ? 'size-3 animate-spin' : 'size-3'} />
+                {briefLoading ? 'Generating…' : brief ? 'Refresh' : 'Generate brief'}
+              </button>
+            </div>
           </div>
 
           {brief ? (
@@ -261,7 +322,10 @@ export default function Copilot() {
                 <Tag tone={brief.mode === 'gemini' ? 'green' : 'amber'}>
                   {brief.mode === 'gemini' ? 'Gemini grounded' : 'Deterministic stats'}
                 </Tag>
-                <span className="font-mono text-[10px] text-muted">{today}</span>
+                <span className="font-mono text-[10px] text-muted">
+                  {today}
+                  {briefGeneratedAt ? ` · generated ${briefGeneratedAt}` : ''}
+                </span>
               </div>
               <p className="text-[14px] leading-relaxed text-ink">{brief.summary}</p>
               <div className="grid grid-cols-2 gap-px border border-rule bg-rule sm:grid-cols-3">
