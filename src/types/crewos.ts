@@ -478,3 +478,43 @@ export interface ShiftBriefResponse {
   }>;
   evidenceRefs: string[];
 }
+
+export interface ShiftSwapOffer {
+  id: string;
+  orgId: string;
+  shiftId: string;
+  workspaceId: string;
+  shiftTitle: string;
+  shiftDate: string;
+  startTime: string;
+  endTime: string;
+  offeredByMemberId: string;
+  offeredByName: string;
+  mode: 'pickup' | 'swap';
+  note?: string;
+  status: 'open' | 'requested' | 'approved' | 'rejected' | 'cancelled';
+  claimedByMemberId?: string;
+  claimedByName?: string;
+  reviewedByMemberId?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface ShiftHandover {
+  id: string;
+  orgId: string;
+  workspaceId: string;
+  shiftDate: string;
+  authorMemberId: string;
+  authorName: string;
+  completedSummary: string;
+  pendingItems: string[];
+  blockedSummary?: string;
+  equipmentStatus?: string;
+  nextShiftPriorities?: string;
+  acknowledgedByMemberId?: string;
+  acknowledgedByName?: string;
+  acknowledgedAtIso?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}

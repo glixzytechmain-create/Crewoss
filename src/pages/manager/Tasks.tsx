@@ -8,7 +8,7 @@ import type { Task } from '@/types/crewos'
 import { cn } from '@/lib/utils'
 
 export default function ManagerTasks() {
-  const { tasks, members, workspaces, createTask, updateTaskProgress } = useCrewOS()
+  const { tasks, handovers, members, workspaces, createTask, updateTaskProgress } = useCrewOS()
 
   const [showCreate, setShowCreate] = useState(false)
   const [title, setTitle] = useState('')
@@ -161,6 +161,46 @@ export default function ManagerTasks() {
               {saving ? 'Assigning…' : 'Create & assign'}
             </button>
           </form>
+        </SectionCard>
+      )}
+
+      {handovers.some((h) => h.pendingItems.length > 0) && (
+        <SectionCard title="Handover Pending Items" eyebrow="From outgoing shifts">
+          <ul className="divide-y divide-rule">
+            {handovers
+              .filter((h) => h.pendingItems.length > 0)
+              .slice(0, 3)
+              .flatMap((h) =>
+                h.pendingItems.map((item, idx) => (
+                  <li key={`${h.id}_${idx}`} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+                    <div>
+                      <div className="text-[13px] font-medium text-ink">{item}</div>
+                      <div className="font-mono text-[10px] text-muted">
+                        Handover by {h.authorName} · {workspaceMap.get(h.workspaceId)?.name ?? 'Site'} · {h.shiftDate}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await createTask({
+                          title: item,
+                          description: `From ${h.authorName}'s shift handover (${h.shiftDate})`,
+                          priority: 'medium',
+                          workspaceId: h.workspaceId,
+                          assigneeMemberId: members[0]?.id ?? h.authorMemberId,
+                          dueDate: today,
+                          checklistLabels: [],
+                        })
+                        toast.success('Converted handover item to task')
+                      }}
+                      className="border border-rule-2 bg-white px-2.5 py-1 font-mono text-[10px] uppercase text-ink hover:border-ink"
+                    >
+                      Convert to task
+                    </button>
+                  </li>
+                )),
+              )}
+          </ul>
         </SectionCard>
       )}
 

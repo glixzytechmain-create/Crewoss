@@ -507,6 +507,50 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidShiftSwap(data, orgId, swapId) {
+      return data.keys().hasAll(['id', 'orgId', 'shiftId', 'workspaceId', 'shiftTitle', 'shiftDate', 'startTime', 'endTime', 'offeredByMemberId', 'offeredByName', 'mode', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'orgId', 'shiftId', 'workspaceId', 'shiftTitle', 'shiftDate', 'startTime', 'endTime', 'offeredByMemberId', 'offeredByName', 'mode', 'note', 'status', 'claimedByMemberId', 'claimedByName', 'reviewedByMemberId', 'createdAt', 'updatedAt'])
+        && data.id == swapId
+        && data.orgId == orgId
+        && isValidString(data.shiftId, 1, 128)
+        && isValidString(data.workspaceId, 1, 128)
+        && isValidString(data.shiftTitle, 1, 160)
+        && isValidString(data.shiftDate, 4, 32)
+        && isValidString(data.startTime, 4, 16)
+        && isValidString(data.endTime, 4, 16)
+        && isValidString(data.offeredByMemberId, 1, 128)
+        && isValidString(data.offeredByName, 1, 120)
+        && data.mode in ['pickup', 'swap']
+        && (!('note' in data) || isValidString(data.note, 0, 500))
+        && data.status in ['open', 'requested', 'approved', 'rejected', 'cancelled']
+        && (!('claimedByMemberId' in data) || isValidString(data.claimedByMemberId, 0, 128))
+        && (!('claimedByName' in data) || isValidString(data.claimedByName, 0, 120))
+        && (!('reviewedByMemberId' in data) || isValidString(data.reviewedByMemberId, 0, 128))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHandover(data, orgId, handoverId) {
+      return data.keys().hasAll(['id', 'orgId', 'workspaceId', 'shiftDate', 'authorMemberId', 'authorName', 'completedSummary', 'pendingItems', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'orgId', 'workspaceId', 'shiftDate', 'authorMemberId', 'authorName', 'completedSummary', 'pendingItems', 'blockedSummary', 'equipmentStatus', 'nextShiftPriorities', 'acknowledgedByMemberId', 'acknowledgedByName', 'acknowledgedAtIso', 'createdAt', 'updatedAt'])
+        && data.id == handoverId
+        && data.orgId == orgId
+        && isValidString(data.workspaceId, 1, 128)
+        && isValidString(data.shiftDate, 4, 32)
+        && isValidString(data.authorMemberId, 1, 128)
+        && isValidString(data.authorName, 1, 120)
+        && isValidString(data.completedSummary, 1, 2000)
+        && isValidBoundedList(data.pendingItems, 30)
+        && (!('blockedSummary' in data) || isValidString(data.blockedSummary, 0, 1000))
+        && (!('equipmentStatus' in data) || isValidString(data.equipmentStatus, 0, 1000))
+        && (!('nextShiftPriorities' in data) || isValidString(data.nextShiftPriorities, 0, 1000))
+        && (!('acknowledgedByMemberId' in data) || isValidString(data.acknowledgedByMemberId, 0, 128))
+        && (!('acknowledgedByName' in data) || isValidString(data.acknowledgedByName, 0, 120))
+        && (!('acknowledgedAtIso' in data) || isValidString(data.acknowledgedAtIso, 0, 64))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // -------------------------------------------------------------------------
     // Collection Match Blocks (Exhaustive Coverage)
     // -------------------------------------------------------------------------
@@ -759,6 +803,27 @@ service cloud.firestore {
         allow list: if hasActiveOrgAccess(orgId) && resource.data.orgId == orgId;
         allow create: if isValidId(orgId) && isValidId(shiftId) && isValidShift(incoming(), orgId, shiftId) && incoming().createdAt == request.time && incoming().updatedAt == request.time && hasPerk(orgId, 'manage_shifts');
         allow update: if isValidId(orgId) && isValidId(shiftId) && isValidShift(incoming(), orgId, shiftId) && hasPerk(orgId, 'manage_shifts') && incoming().id == existing().id && incoming().orgId == existing().orgId && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'workspaceId', 'teamId', 'assignedMemberId', 'date', 'startTime', 'endTime', 'timezone', 'breakMinutes', 'status', 'updatedAt']);
+        allow delete: if false;
+      }
+
+      // Shift Swaps & Pickup Marketplace
+      match /shiftSwaps/{swapId} {
+        allow get: if isValidId(orgId) && isValidId(swapId) && hasActiveOrgAccess(orgId);
+        allow list: if hasActiveOrgAccess(orgId) && resource.data.orgId == orgId;
+        allow create: if isValidId(orgId) && isValidId(swapId) && hasActiveOrgAccess(orgId) && isValidShiftSwap(incoming(), orgId, swapId) && incoming().offeredByMemberId == getMemberId(orgId) && incoming().status == 'open' && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isValidId(orgId) && isValidId(swapId) && hasActiveOrgAccess(orgId) && isValidShiftSwap(incoming(), orgId, swapId) && incoming().id == existing().id && incoming().orgId == existing().orgId && incoming().offeredByMemberId == existing().offeredByMemberId && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time && (
+          hasPerk(orgId, 'manage_shifts') ||
+          (existing().status == 'open' && incoming().status in ['requested', 'cancelled'] && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'claimedByMemberId', 'claimedByName', 'updatedAt']))
+        );
+        allow delete: if false;
+      }
+
+      // Shift Handovers
+      match /handovers/{handoverId} {
+        allow get: if isValidId(orgId) && isValidId(handoverId) && hasActiveOrgAccess(orgId);
+        allow list: if hasActiveOrgAccess(orgId) && resource.data.orgId == orgId;
+        allow create: if isValidId(orgId) && isValidId(handoverId) && hasActiveOrgAccess(orgId) && isValidHandover(incoming(), orgId, handoverId) && incoming().authorMemberId == getMemberId(orgId) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isValidId(orgId) && isValidId(handoverId) && hasActiveOrgAccess(orgId) && isValidHandover(incoming(), orgId, handoverId) && incoming().id == existing().id && incoming().orgId == existing().orgId && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time && incoming().diff(existing()).affectedKeys().hasOnly(['acknowledgedByMemberId', 'acknowledgedByName', 'acknowledgedAtIso', 'updatedAt']);
         allow delete: if false;
       }
 

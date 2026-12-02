@@ -1,5 +1,6 @@
-import { useMemo } from 'react'
-import { Calendar, Clock, MapPin } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { ArrowLeftRight, Calendar, Clock, MapPin } from 'lucide-react'
+import { toast } from 'sonner'
 import { PageHeader, SectionCard, Stat } from '@/components/ui/PageHeader'
 import { Tag } from '@/components/ui/StatusDot'
 import { useCrewOS } from '@/context/CrewOSContext'
@@ -36,7 +37,9 @@ function shiftDurationHours(startTime: string, endTime: string, breakMinutes: nu
 }
 
 export default function EmployeeSchedule() {
-  const { actingMember, shifts, workspaces } = useCrewOS()
+  const { actingMember, shifts, workspaces, shiftSwaps, offerShiftForSwap, claimShiftSwap, cancelShiftSwap } =
+    useCrewOS()
+  const [busySwapId, setBusySwapId] = useState<string | null>(null)
 
   const weekDays = useMemo(() => getCurrentWeekDays(), [])
   const todayIso = new Date().toISOString().slice(0, 10)
@@ -134,6 +137,9 @@ export default function EmployeeSchedule() {
           <ul className="divide-y divide-rule">
             {upcomingShifts.map((s) => {
               const ws = workspaceMap.get(s.workspaceId)
+              const existingSwap = shiftSwaps.find(
+                (sw) => sw.shiftId === s.id && (sw.status === 'open' || sw.status === 'requested'),
+              )
               return (
                 <li key={s.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
                   <div className="space-y-1">
@@ -152,12 +158,91 @@ export default function EmployeeSchedule() {
                       </span>
                     </div>
                   </div>
-                  <Tag tone={s.status === 'published' ? 'green' : s.status === 'completed' ? 'muted' : 'amber'}>
-                    {s.status}
-                  </Tag>
+                  <div className="flex items-center gap-2">
+                    {s.status === 'published' && !existingSwap && (
+                      <button
+                        type="button"
+                        disabled={busySwapId === s.id}
+                        onClick={async () => {
+                          setBusySwapId(s.id)
+                          const res = await offerShiftForSwap(s.id, 'pickup')
+                          setBusySwapId(null)
+                          if (res.ok) toast.success('Shift offered on ShiftSwap Marketplace')
+                          else toast.error(res.error || 'Could not offer shift')
+                        }}
+                        className="inline-flex items-center gap-1 border border-rule-2 bg-white px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.06em] text-ink hover:border-ink"
+                      >
+                        <ArrowLeftRight className="size-3 text-orange" /> Offer swap
+                      </button>
+                    )}
+                    {existingSwap && (
+                      <button
+                        type="button"
+                        onClick={() => void cancelShiftSwap(existingSwap.id)}
+                        className="border border-orange/40 bg-orange/5 px-2.5 py-1 font-mono text-[10px] uppercase text-orange hover:bg-orange/10"
+                      >
+                        {existingSwap.status === 'requested' ? 'Pending approval' : 'Cancel offer'}
+                      </button>
+                    )}
+                    <Tag tone={s.status === 'published' ? 'green' : s.status === 'completed' ? 'muted' : 'amber'}>
+                      {s.status}
+                    </Tag>
+                  </div>
                 </li>
               )
             })}
+          </ul>
+        )}
+      </SectionCard>
+
+      <SectionCard title="ShiftSwap Marketplace" eyebrow="Open crew offers">
+        {shiftSwaps.filter(
+          (sw) =>
+            sw.status === 'open' &&
+            sw.offeredByMemberId !== actingMember.id &&
+            actingMember.workspaceIds.includes(sw.workspaceId),
+        ).length === 0 ? (
+          <p className="py-6 text-center text-[13px] text-muted">
+            No open shift swap offers in your workspaces right now.
+          </p>
+        ) : (
+          <ul className="divide-y divide-rule">
+            {shiftSwaps
+              .filter(
+                (sw) =>
+                  sw.status === 'open' &&
+                  sw.offeredByMemberId !== actingMember.id &&
+                  actingMember.workspaceIds.includes(sw.workspaceId),
+              )
+              .map((sw) => {
+                const ws = workspaceMap.get(sw.workspaceId)
+                return (
+                  <li key={sw.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                    <div>
+                      <div className="text-[14px] font-medium text-ink">
+                        {sw.shiftDate} · {sw.startTime}–{sw.endTime} ({sw.shiftTitle})
+                      </div>
+                      <div className="font-mono text-[11px] text-muted">
+                        Offered by {sw.offeredByName} · {ws?.name ?? 'Workspace'}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busySwapId === sw.id}
+                      onClick={async () => {
+                        setBusySwapId(sw.id)
+                        const res = await claimShiftSwap(sw.id)
+                        setBusySwapId(null)
+                        if (res.ok) toast.success('Claim requested — awaiting manager approval')
+                        else toast.error(res.error || 'Cannot claim shift')
+                      }}
+                      className="inline-flex min-h-[36px] items-center gap-1.5 bg-ink px-3 font-mono text-[10px] uppercase tracking-[0.08em] text-paper hover:bg-orange disabled:opacity-50"
+                    >
+                      Claim shift
+                    </button>
+                  </li>
+                )
+              })}
           </ul>
         )}
       </SectionCard>

@@ -52,6 +52,8 @@ import type {
   OrgRole,
   ProvisionedEmployeeReceipt,
   Shift,
+  ShiftHandover,
+  ShiftSwapOffer,
   Task,
   Team,
   Workspace,
@@ -147,6 +149,8 @@ interface CrewOSContextValue {
   leaveRequests: LeaveRequest[];
   leaveLedgers: LeaveLedgerEntry[];
   shifts: Shift[];
+  shiftSwaps: ShiftSwapOffer[];
+  handovers: ShiftHandover[];
   tasks: Task[];
   channels: Channel[];
   resources: WorkstationResource[];
@@ -372,6 +376,22 @@ interface CrewOSContextValue {
   }) => Promise<{ ok: boolean; error?: string }>;
   updateShiftStatus: (shiftId: string, status: Shift['status'], assignedMemberId?: string) => Promise<void>;
 
+  // ShiftSwap Marketplace (ADV-01) & Digital Handover (ADV-04)
+  offerShiftForSwap: (shiftId: string, mode: 'pickup' | 'swap', note?: string) => Promise<{ ok: boolean; error?: string }>;
+  claimShiftSwap: (offerId: string) => Promise<{ ok: boolean; error?: string }>;
+  decideShiftSwap: (offerId: string, decision: 'approved' | 'rejected') => Promise<{ ok: boolean; error?: string }>;
+  cancelShiftSwap: (offerId: string) => Promise<void>;
+  submitShiftHandover: (params: {
+    workspaceId: string;
+    shiftDate: string;
+    completedSummary: string;
+    pendingItems: string[];
+    blockedSummary?: string;
+    equipmentStatus?: string;
+    nextShiftPriorities?: string;
+  }) => Promise<void>;
+  acknowledgeShiftHandover: (handoverId: string) => Promise<void>;
+
   // Tasks
   createTask: (params: {
     title: string;
@@ -556,6 +576,8 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
   const [leaveRequests, setLeaveRequests] = useState<LeaveRequest[]>([]);
   const [leaveLedgers, setLeaveLedgers] = useState<LeaveLedgerEntry[]>([]);
   const [shifts, setShifts] = useState<Shift[]>([]);
+  const [shiftSwaps, setShiftSwaps] = useState<ShiftSwapOffer[]>([]);
+  const [handovers, setHandovers] = useState<ShiftHandover[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [channels, setChannels] = useState<Channel[]>([]);
   const [resources, setResources] = useState<WorkstationResource[]>([]);
@@ -764,6 +786,8 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
       setLeaveRequests([]);
       setLeaveLedgers([]);
       setShifts([]);
+      setShiftSwaps([]);
+      setHandovers([]);
       setTasks([]);
       setChannels([]);
       setResources([]);
@@ -852,6 +876,8 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
     bindCollection<LeaveRequest>('leaveRequests', setLeaveRequests);
     bindCollection<LeaveLedgerEntry>('leaveLedgers', setLeaveLedgers);
     bindCollection<Shift>('shifts', setShifts);
+    bindCollection<ShiftSwapOffer>('shiftSwaps', setShiftSwaps);
+    bindCollection<ShiftHandover>('handovers', setHandovers);
     bindCollection<Task>('tasks', setTasks);
     bindCollection<Channel>('channels', setChannels);
     bindCollection<WorkstationResource>('resources', setResources);
@@ -3230,6 +3256,217 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
     [activeOrgId, pushToast]
   );
 
+  const offerShiftForSwap = useCallback(
+    async (shiftId: string, mode: 'pickup' | 'swap', note?: string): Promise<{ ok: boolean; error?: string }> => {
+      if (!actingMember || !activeOrgId) return { ok: false, error: 'Not signed in.' };
+      const sh = shifts.find((s) => s.id === shiftId);
+      if (!sh || sh.assignedMemberId !== actingMember.id) {
+        return { ok: false, error: 'You can only offer your own assigned shift.' };
+      }
+      const alreadyOpen = shiftSwaps.some(
+        (sw) => sw.shiftId === shiftId && (sw.status === 'open' || sw.status === 'requested'),
+      );
+      if (alreadyOpen) {
+        return { ok: false, error: 'An active swap offer already exists for this shift.' };
+      }
+      const swapId = makeId('swap');
+      const path = `orgs/${activeOrgId}/shiftSwaps/${swapId}`;
+      try {
+        await setDoc(doc(db, path), {
+          id: swapId,
+          orgId: activeOrgId,
+          shiftId: sh.id,
+          workspaceId: sh.workspaceId,
+          shiftTitle: sh.title,
+          shiftDate: sh.date,
+          startTime: sh.startTime,
+          endTime: sh.endTime,
+          offeredByMemberId: actingMember.id,
+          offeredByName: actingMember.displayName,
+          mode,
+          ...(note?.trim() ? { note: note.trim().slice(0, 200) } : {}),
+          status: 'open',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        await writeAuditLog({
+          action: 'shift_swap.offered',
+          targetType: 'shiftSwap',
+          targetId: swapId,
+          summary: `${actingMember.displayName} offered shift ${sh.date} (${sh.startTime}–${sh.endTime}) for ${mode}.`,
+        });
+        return { ok: true };
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, path);
+        return { ok: false, error: 'Failed to create swap offer.' };
+      }
+    },
+    [actingMember, activeOrgId, shifts, shiftSwaps, writeAuditLog],
+  );
+
+  const claimShiftSwap = useCallback(
+    async (offerId: string): Promise<{ ok: boolean; error?: string }> => {
+      if (!actingMember || !activeOrgId) return { ok: false, error: 'Not signed in.' };
+      const offer = shiftSwaps.find((s) => s.id === offerId);
+      if (!offer || offer.status !== 'open') {
+        return { ok: false, error: 'Offer is no longer open.' };
+      }
+      if (offer.offeredByMemberId === actingMember.id) {
+        return { ok: false, error: 'You cannot claim your own shift.' };
+      }
+      const hasLeave = leaveRequests.some(
+        (l) =>
+          l.employeeId === actingMember.id &&
+          l.status === 'approved' &&
+          l.startDate <= offer.shiftDate &&
+          l.endDate >= offer.shiftDate,
+      );
+      if (hasLeave) {
+        return { ok: false, error: 'You have approved leave on this date.' };
+      }
+      const hasOverlap = shifts.some(
+        (s) =>
+          s.assignedMemberId === actingMember.id &&
+          s.date === offer.shiftDate &&
+          s.status !== 'cancelled' &&
+          s.startTime < offer.endTime &&
+          s.endTime > offer.startTime,
+      );
+      if (hasOverlap) {
+        return { ok: false, error: 'This shift overlaps with your existing schedule.' };
+      }
+      const path = `orgs/${activeOrgId}/shiftSwaps/${offerId}`;
+      try {
+        await updateDoc(doc(db, path), {
+          status: 'requested',
+          claimedByMemberId: actingMember.id,
+          claimedByName: actingMember.displayName,
+          updatedAt: serverTimestamp(),
+        });
+        return { ok: true };
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, path);
+        return { ok: false, error: 'Unable to claim shift.' };
+      }
+    },
+    [actingMember, activeOrgId, shiftSwaps, leaveRequests, shifts],
+  );
+
+  const decideShiftSwap = useCallback(
+    async (offerId: string, decision: 'approved' | 'rejected'): Promise<{ ok: boolean; error?: string }> => {
+      if (!actingMember || !activeOrgId) return { ok: false, error: 'Not signed in.' };
+      const offer = shiftSwaps.find((s) => s.id === offerId);
+      if (!offer || offer.status !== 'requested' || !offer.claimedByMemberId) {
+        return { ok: false, error: 'Swap request is not pending approval.' };
+      }
+      const swapRef = doc(db, `orgs/${activeOrgId}/shiftSwaps/${offerId}`);
+      const shiftRef = doc(db, `orgs/${activeOrgId}/shifts/${offer.shiftId}`);
+      try {
+        await runTransaction(db, async (tx) => {
+          const swapSnap = await tx.get(swapRef);
+          if (!swapSnap.exists()) throw new Error('Swap not found');
+          tx.update(swapRef, {
+            status: decision,
+            reviewedByMemberId: actingMember.id,
+            updatedAt: serverTimestamp(),
+          });
+          if (decision === 'approved') {
+            tx.update(shiftRef, {
+              assignedMemberId: offer.claimedByMemberId,
+              updatedAt: serverTimestamp(),
+            });
+          }
+        });
+        await writeAuditLog({
+          action: `shift_swap.${decision}`,
+          targetType: 'shiftSwap',
+          targetId: offerId,
+          summary: `${actingMember.displayName} ${decision} shift swap (${offer.offeredByName} → ${offer.claimedByName}).`,
+        });
+        return { ok: true };
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `orgs/${activeOrgId}/shiftSwaps/${offerId}`);
+        return { ok: false, error: 'Failed to process shift swap.' };
+      }
+    },
+    [actingMember, activeOrgId, shiftSwaps, writeAuditLog],
+  );
+
+  const cancelShiftSwap = useCallback(
+    async (offerId: string) => {
+      if (!activeOrgId) return;
+      const path = `orgs/${activeOrgId}/shiftSwaps/${offerId}`;
+      try {
+        await updateDoc(doc(db, path), { status: 'cancelled', updatedAt: serverTimestamp() });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, path);
+      }
+    },
+    [activeOrgId],
+  );
+
+  const submitShiftHandover = useCallback(
+    async (params: {
+      workspaceId: string;
+      shiftDate: string;
+      completedSummary: string;
+      pendingItems: string[];
+      blockedSummary?: string;
+      equipmentStatus?: string;
+      nextShiftPriorities?: string;
+    }) => {
+      if (!actingMember || !activeOrgId) return;
+      const handoverId = makeId('handover');
+      const path = `orgs/${activeOrgId}/handovers/${handoverId}`;
+      try {
+        await setDoc(doc(db, path), {
+          id: handoverId,
+          orgId: activeOrgId,
+          workspaceId: params.workspaceId,
+          shiftDate: params.shiftDate,
+          authorMemberId: actingMember.id,
+          authorName: actingMember.displayName,
+          completedSummary: params.completedSummary.trim().slice(0, 600),
+          pendingItems: params.pendingItems.map((s) => s.trim()).filter(Boolean).slice(0, 15),
+          ...(params.blockedSummary?.trim() ? { blockedSummary: params.blockedSummary.trim().slice(0, 300) } : {}),
+          ...(params.equipmentStatus?.trim() ? { equipmentStatus: params.equipmentStatus.trim().slice(0, 200) } : {}),
+          ...(params.nextShiftPriorities?.trim()
+            ? { nextShiftPriorities: params.nextShiftPriorities.trim().slice(0, 300) }
+            : {}),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        await writeAuditLog({
+          action: 'handover.submitted',
+          targetType: 'handover',
+          targetId: handoverId,
+          summary: `${actingMember.displayName} submitted shift handover for ${params.shiftDate}.`,
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, path);
+      }
+    },
+    [actingMember, activeOrgId, writeAuditLog],
+  );
+
+  const acknowledgeShiftHandover = useCallback(
+    async (handoverId: string) => {
+      if (!actingMember || !activeOrgId) return;
+      const path = `orgs/${activeOrgId}/handovers/${handoverId}`;
+      try {
+        await updateDoc(doc(db, path), {
+          acknowledgedByMemberId: actingMember.id,
+          acknowledgedByName: actingMember.displayName,
+          acknowledgedAtIso: new Date().toISOString(),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, path);
+      }
+    },
+    [actingMember, activeOrgId],
+  );
+
   const reportBrokenResource = useCallback(
     async (resourceId: string) => {
       if (!activeOrgId) return;
@@ -3279,6 +3516,8 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
     leaveRequests,
     leaveLedgers,
     shifts,
+    shiftSwaps,
+    handovers,
     tasks,
     channels,
     resources,
@@ -3326,6 +3565,12 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
     readPrivateLeaveReason,
     createShift,
     updateShiftStatus,
+    offerShiftForSwap,
+    claimShiftSwap,
+    decideShiftSwap,
+    cancelShiftSwap,
+    submitShiftHandover,
+    acknowledgeShiftHandover,
     createTask,
     updateTaskProgress,
     canModerateChannel,

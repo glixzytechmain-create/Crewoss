@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { Link } from 'react-router'
 import {
   ArrowRight,
@@ -46,8 +46,17 @@ export default function EmployeeHome() {
     attendanceSessions,
     leaveRequests,
     channels,
+    handovers,
     updateTaskProgress,
+    submitShiftHandover,
+    acknowledgeShiftHandover,
   } = useCrewOS()
+
+  const [showHandoverForm, setShowHandoverForm] = useState(false)
+  const [hoCompleted, setHoCompleted] = useState('')
+  const [hoPending, setHoPending] = useState('')
+  const [hoNext, setHoNext] = useState('')
+  const [savingHo, setSavingHo] = useState(false)
 
   const today = todayIsoDate()
 
@@ -329,6 +338,123 @@ export default function EmployeeHome() {
           </div>
         </div>
       </div>
+
+      {/* Digital Shift Handover (ADV-04) */}
+      <SectionCard
+        title="Digital Handover"
+        eyebrow={primaryWorkspace?.name ?? 'Shift notes'}
+        action={
+          <button
+            type="button"
+            onClick={() => setShowHandoverForm((v) => !v)}
+            className="font-mono text-[10px] uppercase tracking-[0.1em] text-orange hover:underline"
+          >
+            {showHandoverForm ? 'Close' : '+ Submit handover'}
+          </button>
+        }
+      >
+        {showHandoverForm && (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault()
+              if (!primaryWorkspace || !hoCompleted.trim()) return
+              setSavingHo(true)
+              try {
+                await submitShiftHandover({
+                  workspaceId: primaryWorkspace.id,
+                  shiftDate: today,
+                  completedSummary: hoCompleted.trim(),
+                  pendingItems: hoPending
+                    .split('\n')
+                    .map((s) => s.trim())
+                    .filter(Boolean),
+                  nextShiftPriorities: hoNext.trim() || undefined,
+                })
+                setHoCompleted('')
+                setHoPending('')
+                setHoNext('')
+                setShowHandoverForm(false)
+              } finally {
+                setSavingHo(false)
+              }
+            }}
+            className="mb-4 space-y-2.5 border border-rule bg-paper-2 p-3"
+          >
+            <textarea
+              rows={2}
+              value={hoCompleted}
+              onChange={(e) => setHoCompleted(e.target.value)}
+              placeholder="What was completed on this shift?"
+              className="w-full border border-rule bg-white p-2.5 text-[13px] text-ink"
+            />
+            <div className="grid gap-2.5 sm:grid-cols-2">
+              <textarea
+                rows={2}
+                value={hoPending}
+                onChange={(e) => setHoPending(e.target.value)}
+                placeholder="Pending items for next shift (one per line)"
+                className="w-full border border-rule bg-white p-2.5 text-[13px] text-ink"
+              />
+              <textarea
+                rows={2}
+                value={hoNext}
+                onChange={(e) => setHoNext(e.target.value)}
+                placeholder="Next-shift priorities or equipment notes"
+                className="w-full border border-rule bg-white p-2.5 text-[13px] text-ink"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={savingHo || !hoCompleted.trim()}
+              className="min-h-[38px] bg-ink px-4 font-mono text-[10px] uppercase tracking-[0.1em] text-paper hover:bg-orange disabled:opacity-50"
+            >
+              {savingHo ? 'Submitting…' : 'Submit handover'}
+            </button>
+          </form>
+        )}
+
+        {(() => {
+          const latest = handovers.find((h) => !primaryWorkspace || h.workspaceId === primaryWorkspace.id)
+          if (!latest) {
+            return (
+              <p className="py-3 text-[13px] text-muted">
+                No shift handover notes recorded yet for {primaryWorkspace?.name ?? 'this workspace'}.
+              </p>
+            )
+          }
+          return (
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-[13px] font-medium text-ink">
+                  From {latest.authorName} · <span className="font-mono text-[11px] text-muted">{latest.shiftDate}</span>
+                </div>
+                {latest.acknowledgedByMemberId ? (
+                  <Tag tone="green">Acknowledged by {latest.acknowledgedByName}</Tag>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void acknowledgeShiftHandover(latest.id)}
+                    className="inline-flex min-h-[32px] items-center gap-1 border border-ink bg-ink px-3 font-mono text-[10px] uppercase text-paper hover:bg-orange hover:border-orange"
+                  >
+                    Acknowledge receipt
+                  </button>
+                )}
+              </div>
+              <p className="text-[13px] text-ink-2">{latest.completedSummary}</p>
+              {latest.pendingItems.length > 0 && (
+                <ul className="list-disc pl-5 text-[12px] text-muted">
+                  {latest.pendingItems.map((item, idx) => (
+                    <li key={idx}>{item}</li>
+                  ))}
+                </ul>
+              )}
+              {latest.nextShiftPriorities && (
+                <p className="font-mono text-[11px] text-orange">Priority: {latest.nextShiftPriorities}</p>
+              )}
+            </div>
+          )
+        })()}
+      </SectionCard>
     </div>
   )
 }

@@ -17,9 +17,11 @@ function getInitials(name: string): string {
 }
 
 export default function Approvals() {
-  const { leaveRequests, decideLeaveRequest, readPrivateLeaveReason } = useCrewOS()
+  const { leaveRequests, shiftSwaps, decideLeaveRequest, decideShiftSwap, readPrivateLeaveReason } = useCrewOS()
   const [revealedReasons, setRevealedReasons] = useState<Record<string, string>>({})
   const [busyId, setBusyId] = useState<string | null>(null)
+
+  const pendingSwaps = useMemo(() => shiftSwaps.filter((s) => s.status === 'requested'), [shiftSwaps])
 
   const pendingRequests = useMemo(() => leaveRequests.filter((l) => l.status === 'pending'), [leaveRequests])
   const decidedRequests = useMemo(() => leaveRequests.filter((l) => l.status !== 'pending'), [leaveRequests])
@@ -118,6 +120,55 @@ export default function Approvals() {
                   disabled={busyId === r.id}
                   onClick={() => void decide(r.id, r.employeeName, 'approved')}
                   className="inline-flex h-8 items-center gap-1 bg-ink px-2.5 font-mono text-[10px] uppercase tracking-[0.1em] text-paper transition-colors hover:bg-green disabled:opacity-50"
+                >
+                  <Check className="size-3" /> Approve
+                </button>
+              </div>
+            </div>
+          ))
+        )}
+      </SectionCard>
+
+      <SectionCard title="ShiftSwap Approvals" eyebrow={`${pendingSwaps.length} waiting`} bodyClassName="divide-y divide-rule">
+        {pendingSwaps.length === 0 ? (
+          <p className="px-4 py-6 text-center text-[13px] text-muted">No pending shift swap requests.</p>
+        ) : (
+          pendingSwaps.map((sw) => (
+            <div key={sw.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+              <div>
+                <div className="text-[13px] font-medium text-ink">
+                  {sw.offeredByName} → {sw.claimedByName}
+                </div>
+                <div className="font-mono text-[10px] text-muted">
+                  {sw.shiftDate} · {sw.startTime}–{sw.endTime} · {sw.shiftTitle}
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={busyId === sw.id}
+                  onClick={async () => {
+                    setBusyId(sw.id)
+                    const res = await decideShiftSwap(sw.id, 'rejected')
+                    setBusyId(null)
+                    if (res.ok) toast.error('Shift swap denied')
+                    else toast.error(res.error || 'Failed to deny swap')
+                  }}
+                  className="inline-flex h-8 items-center gap-1 border border-rule-2 bg-white px-2.5 font-mono text-[10px] uppercase text-muted hover:border-red hover:text-red"
+                >
+                  <X className="size-3" /> Deny
+                </button>
+                <button
+                  type="button"
+                  disabled={busyId === sw.id}
+                  onClick={async () => {
+                    setBusyId(sw.id)
+                    const res = await decideShiftSwap(sw.id, 'approved')
+                    setBusyId(null)
+                    if (res.ok) toast.success('Shift swap approved & reassigned')
+                    else toast.error(res.error || 'Failed to approve swap')
+                  }}
+                  className="inline-flex h-8 items-center gap-1 bg-ink px-2.5 font-mono text-[10px] uppercase text-paper hover:bg-green"
                 >
                   <Check className="size-3" /> Approve
                 </button>
