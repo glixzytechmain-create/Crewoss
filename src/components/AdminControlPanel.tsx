@@ -32,6 +32,7 @@ import {
 import { useCrewOS } from '../context/CrewOSContext';
 import { GeofenceMapView } from './GeofenceMapView';
 import { PeopleDepartmentsStudio } from './PeopleDepartmentsStudio';
+import { WorkspaceLocationPicker, type WorkspaceLocationValue } from './WorkspaceLocationPicker';
 import type { GeofenceZone } from '../types/crewos';
 
 export type AdminSection = 'org' | 'people' | 'workspaces' | 'analytics';
@@ -94,10 +95,15 @@ export function AdminControlPanel({
   const [newWsName, setNewWsName] = useState('');
   const [newWsCode, setNewWsCode] = useState('');
   const [newWsAddress, setNewWsAddress] = useState('');
-  const [newWsLat, setNewWsLat] = useState('');
-  const [newWsLng, setNewWsLng] = useState('');
-  const [newWsRadius, setNewWsRadius] = useState('120');
-  const [locatingGps, setLocatingGps] = useState(false);
+  const [newWsLocation, setNewWsLocation] = useState<WorkspaceLocationValue>({
+    lat: null,
+    lng: null,
+    radiusMeters: 100,
+  });
+  const [newWsLocationLabel, setNewWsLocationLabel] = useState('');
+  const [newWsExtraLocations, setNewWsExtraLocations] = useState<
+    Array<{ id: string; name: string; centerLat: number; centerLng: number; radiusMeters: number }>
+  >([]);
   const [createdWorkspaceCodeBanner, setCreatedWorkspaceCodeBanner] = useState<{
     name: string;
     code8: string;
@@ -105,10 +111,13 @@ export function AdminControlPanel({
   const [copiedCodeId, setCopiedCodeId] = useState<string | null>(null);
   const [backfillingWsId, setBackfillingWsId] = useState<string | null>(null);
 
+  const [showAddLocationForm, setShowAddLocationForm] = useState(false);
   const [newZoneName, setNewZoneName] = useState('');
-  const [newZoneLat, setNewZoneLat] = useState('');
-  const [newZoneLng, setNewZoneLng] = useState('');
-  const [newZoneRadius, setNewZoneRadius] = useState('85');
+  const [newZoneLocation, setNewZoneLocation] = useState<WorkspaceLocationValue>({
+    lat: null,
+    lng: null,
+    radiusMeters: 100,
+  });
 
   // --- ANALYTICS & AUDIT LOG STATE ---
   const [auditSearch, setAuditSearch] = useState('');
@@ -195,52 +204,85 @@ export function AdminControlPanel({
     setTeamDept('');
   };
 
-  const fillFromCurrentGps = (target: 'workspace' | 'zone') => {
-    if (!navigator.geolocation) {
-      pushToast('error', 'Browser geolocation is not available on this device.');
+  const handleStageWorkspaceLocation = () => {
+    if (newWsExtraLocations.length >= 9) {
+      pushToast('warning', 'A workspace supports up to 10 total pinned locations.');
       return;
     }
-    setLocatingGps(true);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const lat = pos.coords.latitude.toFixed(6);
-        const lng = pos.coords.longitude.toFixed(6);
-        if (target === 'workspace') {
-          setNewWsLat(lat);
-          setNewWsLng(lng);
-        } else {
-          setNewZoneLat(lat);
-          setNewZoneLng(lng);
-        }
-        pushToast('success', `Captured your real GPS coordinates (${lat}, ${lng}).`);
-        setLocatingGps(false);
+    if (newWsLocation.lat === null || newWsLocation.lng === null) {
+      pushToast('warning', 'Pin a location on the map first before adding another location.');
+      return;
+    }
+    if (!newWsLocation.radiusMeters || newWsLocation.radiusMeters < 20 || newWsLocation.radiusMeters > 2000) {
+      pushToast('warning', 'Set a valid geofence radius between 20m and 2000m.');
+      return;
+    }
+    const label =
+      newWsLocationLabel.trim() ||
+      newWsLocation.address?.split(',')[0]?.trim() ||
+      `Location ${newWsExtraLocations.length + 1}`;
+    setNewWsExtraLocations((prev) => [
+      ...prev,
+      {
+        id: `staged_${Date.now().toString(36)}_${prev.length}`,
+        name: label.slice(0, 60),
+        centerLat: newWsLocation.lat!,
+        centerLng: newWsLocation.lng!,
+        radiusMeters: newWsLocation.radiusMeters,
       },
-      (err) => {
-        pushToast('error', `GPS lookup denied or unavailable: ${err.message}`);
-        setLocatingGps(false);
-      },
-      { enableHighAccuracy: true, timeout: 10000 }
-    );
+    ]);
+    setNewWsLocationLabel('');
+    setNewWsLocation({ lat: null, lng: null, radiusMeters: 100 });
+    pushToast('info', `Added "${label}" to workspace locations. Pin another or create workspace.`);
   };
 
   const handleCreateWorkspace = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newWsName.trim() || !newWsCode.trim()) return;
-    const lat = Number(newWsLat);
-    const lng = Number(newWsLng);
-    if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) {
-      pushToast('warning', 'Enter valid GPS coordinates or click "Use My GPS" first.');
+
+    const currentPinned =
+      newWsLocation.lat !== null && newWsLocation.lng !== null
+        ? {
+            name:
+              newWsLocationLabel.trim() ||
+              `${newWsCode.trim().toUpperCase()} Location ${newWsExtraLocations.length + 1}`,
+            centerLat: newWsLocation.lat,
+            centerLng: newWsLocation.lng,
+            radiusMeters: newWsLocation.radiusMeters,
+          }
+        : null;
+
+    if (currentPinned && (!currentPinned.radiusMeters || currentPinned.radiusMeters < 20 || currentPinned.radiusMeters > 2000)) {
+      pushToast('warning', 'Set a valid geofence radius between 20m and 2000m.');
       return;
     }
+
+    const allLocations = [
+      ...newWsExtraLocations.map(({ name, centerLat, centerLng, radiusMeters }) => ({
+        name,
+        centerLat,
+        centerLng,
+        radiusMeters,
+      })),
+      ...(currentPinned ? [currentPinned] : []),
+    ];
+
+    if (allLocations.length === 0) {
+      pushToast('warning', 'Search and pin at least one workspace location on the map (or click Use My Current Location).');
+      return;
+    }
+
+    const [primaryLoc, ...extraLocs] = allLocations;
     const createdName = newWsName.trim();
     const res = await createWorkspace({
       name: createdName,
       code: newWsCode,
-      address: newWsAddress || 'Primary Physical Site',
+      address: newWsAddress.trim() || newWsLocation.address || 'Primary Physical Site',
       timezone: org?.timezone || 'America/New_York',
-      centerLat: lat,
-      centerLng: lng,
-      radiusMeters: Math.max(25, Math.min(2000, Number(newWsRadius) || 120)),
+      centerLat: primaryLoc.centerLat,
+      centerLng: primaryLoc.centerLng,
+      radiusMeters: primaryLoc.radiusMeters,
+      extraLocations: extraLocs,
     });
     if (res.ok && res.workspaceCode8) {
       setCreatedWorkspaceCodeBanner({ name: createdName, code8: res.workspaceCode8 });
@@ -248,28 +290,43 @@ export function AdminControlPanel({
     setNewWsName('');
     setNewWsCode('');
     setNewWsAddress('');
-    setNewWsLat('');
-    setNewWsLng('');
+    setNewWsLocationLabel('');
+    setNewWsExtraLocations([]);
+    setNewWsLocation({ lat: null, lng: null, radiusMeters: 100 });
   };
 
   const handleAddGeofenceZone = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeWs || !newZoneName.trim()) return;
-    const baseLat = activeWs.geofences[0]?.centerLat ?? 0;
-    const baseLng = activeWs.geofences[0]?.centerLng ?? 0;
+    if (!activeWs) return;
+    if (activeWs.geofences.length >= 10) {
+      pushToast('warning', 'This workspace has reached the maximum of 10 locations.');
+      return;
+    }
+    if (newZoneLocation.lat === null || newZoneLocation.lng === null) {
+      pushToast('warning', 'Pin the new location on the map (search, click map, or Use My Current Location).');
+      return;
+    }
+    if (!newZoneLocation.radiusMeters || newZoneLocation.radiusMeters < 20 || newZoneLocation.radiusMeters > 2000) {
+      pushToast('warning', 'Set a valid geofence radius between 20m and 2000m.');
+      return;
+    }
+    const label =
+      newZoneName.trim() ||
+      newZoneLocation.address?.split(',')[0]?.trim() ||
+      `${activeWs.code} Location ${activeWs.geofences.length + 1}`;
     const nextZone: GeofenceZone = {
       id: `gf_${Date.now().toString(36)}`,
-      name: newZoneName.trim().slice(0, 60),
+      name: label.slice(0, 60),
       shape: 'circle',
-      centerLat: Number(newZoneLat) || Number((baseLat + 0.0004).toFixed(6)),
-      centerLng: Number(newZoneLng) || Number((baseLng + 0.0004).toFixed(6)),
-      radiusMeters: Math.max(20, Math.min(2000, Number(newZoneRadius) || 85)),
+      centerLat: newZoneLocation.lat,
+      centerLng: newZoneLocation.lng,
+      radiusMeters: Math.max(20, Math.min(2000, newZoneLocation.radiusMeters)),
       active: true,
     };
     await updateWorkspaceGeofences(activeWs.id, [...activeWs.geofences, nextZone]);
     setNewZoneName('');
-    setNewZoneLat('');
-    setNewZoneLng('');
+    setNewZoneLocation({ lat: null, lng: null, radiusMeters: 100 });
+    setShowAddLocationForm(false);
   };
 
   const handleToggleZone = async (zoneId: string) => {
@@ -280,7 +337,7 @@ export function AdminControlPanel({
 
   const handleRemoveZone = async (zoneId: string) => {
     if (!activeWs || activeWs.geofences.length <= 1) {
-      pushToast('warning', 'A workspace must keep at least one geofence zone.');
+      pushToast('warning', 'A workspace must keep at least one location.');
       return;
     }
     const updated = activeWs.geofences.filter((z) => z.id !== zoneId);
@@ -796,25 +853,14 @@ export function AdminControlPanel({
             </div>
 
             {canCreateNewWorkspace && (
-              <form onSubmit={handleCreateWorkspace} className="crewos-surface rounded-2xl p-5 space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <p className="text-sm font-display font-bold text-slate-950 dark:text-white">
-                      Create Workspace
-                    </p>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Auto-generates a unique 8-digit Workspace Login ID
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => fillFromCurrentGps('workspace')}
-                    disabled={locatingGps}
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-teal-600 dark:text-teal-400 hover:underline shrink-0"
-                  >
-                    <Crosshair className="w-3.5 h-3.5" />
-                    {locatingGps ? 'Locating...' : 'Use My GPS'}
-                  </button>
+              <form onSubmit={handleCreateWorkspace} className="crewos-surface rounded-2xl p-5 space-y-3.5">
+                <div>
+                  <p className="text-sm font-display font-bold text-slate-950 dark:text-white">
+                    Create Workspace
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Auto-generates a unique 8-digit Workspace Login ID with a strict meter-radius geofence.
+                  </p>
                 </div>
                 <div className="grid grid-cols-3 gap-2">
                   <input
@@ -835,32 +881,75 @@ export function AdminControlPanel({
                 <input
                   value={newWsAddress}
                   onChange={(e) => setNewWsAddress(e.target.value)}
-                  placeholder="Street address"
+                  placeholder="Street address (auto-filled by map search)"
                   required
                   className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950/70 text-sm"
                 />
-                <div className="grid grid-cols-3 gap-2">
-                  <input
-                    value={newWsLat}
-                    onChange={(e) => setNewWsLat(e.target.value)}
-                    placeholder="Latitude"
-                    required
-                    className="px-2.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950/70 text-xs font-mono"
-                  />
-                  <input
-                    value={newWsLng}
-                    onChange={(e) => setNewWsLng(e.target.value)}
-                    placeholder="Longitude"
-                    required
-                    className="px-2.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950/70 text-xs font-mono"
-                  />
-                  <input
-                    value={newWsRadius}
-                    onChange={(e) => setNewWsRadius(e.target.value)}
-                    placeholder="Radius m"
-                    className="px-2.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950/70 text-xs font-mono"
-                  />
+
+                <WorkspaceLocationPicker
+                  value={newWsLocation}
+                  existingZones={newWsExtraLocations}
+                  title={`Pin Location ${newWsExtraLocations.length + 1} & Radius`}
+                  onChange={(next) => {
+                    setNewWsLocation(next);
+                    if (next.address && !newWsAddress) {
+                      setNewWsAddress(next.address);
+                    } else if (next.address && next.address !== newWsLocation.address && newWsExtraLocations.length === 0) {
+                      setNewWsAddress(next.address);
+                    }
+                  }}
+                  heightClass="h-52"
+                  compact={true}
+                />
+
+                {/* Optional Multi-Location Staging inside Create Workspace */}
+                <div className="space-y-2 pt-1">
+                  <div className="flex gap-2">
+                    <input
+                      value={newWsLocationLabel}
+                      onChange={(e) => setNewWsLocationLabel(e.target.value)}
+                      placeholder="Location label (optional, e.g. Main Gate)"
+                      className="flex-1 px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950/70 text-xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleStageWorkspaceLocation}
+                      disabled={newWsLocation.lat === null || newWsExtraLocations.length >= 9}
+                      className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-teal-500/50 bg-teal-500/10 hover:bg-teal-500/20 text-teal-700 dark:text-teal-300 text-xs font-semibold disabled:opacity-40 shrink-0"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Add Location
+                    </button>
+                  </div>
+
+                  {newWsExtraLocations.length > 0 && (
+                    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 divide-y divide-slate-200 dark:divide-slate-800">
+                      {newWsExtraLocations.map((loc, idx) => (
+                        <div key={loc.id} className="px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                          <div className="min-w-0">
+                            <p className="font-semibold text-slate-800 dark:text-slate-200 truncate">
+                              {idx + 1}. {loc.name}
+                            </p>
+                            <p className="font-mono text-[11px] text-slate-500 tabular-nums">
+                              {loc.centerLat.toFixed(5)}, {loc.centerLng.toFixed(5)} · {loc.radiusMeters}m
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setNewWsExtraLocations((prev) => prev.filter((item) => item.id !== loc.id))
+                            }
+                            className="text-slate-400 hover:text-rose-500 p-1"
+                            aria-label={`Remove staged location ${loc.name}`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
+
                 <button
                   type="submit"
                   className="w-full py-2.5 min-h-[44px] rounded-xl bg-teal-500 hover:bg-teal-400 text-slate-950 text-sm font-bold"
@@ -914,21 +1003,37 @@ export function AdminControlPanel({
                 <GeofenceMapView workspaceName={activeWs.name} zones={activeWs.geofences} heightClass="h-80" />
 
                 <div className="crewos-surface rounded-2xl p-5 space-y-4">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2 text-sm font-display font-bold text-slate-950 dark:text-white">
-                      <MapPin className="w-4 h-4 text-teal-500" />
-                      Geofence Zones · {activeWs.name}
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <div className="flex items-center gap-2 text-sm font-display font-bold text-slate-950 dark:text-white">
+                        <MapPin className="w-4 h-4 text-teal-500" />
+                        Workspace Locations &amp; Geofences · {activeWs.name}
+                      </div>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                        Staff inside any active location perimeter below can generate an Attendance Register PIN ({activeWs.geofences.length}/10 locations).
+                      </p>
                     </div>
-                    <span className="text-xs text-slate-500 dark:text-slate-400">
-                      Server-authoritative Haversine validation
-                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowAddLocationForm((v) => !v)}
+                      disabled={activeWs.geofences.length >= 10}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl bg-teal-500 hover:bg-teal-400 text-slate-950 text-xs font-bold transition-colors disabled:opacity-40"
+                    >
+                      <Plus className="w-4 h-4" />
+                      {showAddLocationForm ? 'Close Map Picker' : 'Add Another Location'}
+                    </button>
                   </div>
 
                   <div className="divide-y divide-slate-200 dark:divide-slate-800">
-                    {activeWs.geofences.map((z) => (
+                    {activeWs.geofences.map((z, idx) => (
                       <div key={z.id} className="py-3 flex flex-wrap items-center justify-between gap-3">
                         <div>
-                          <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">{z.name}</p>
+                          <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                            <span className="font-mono text-xs text-teal-600 dark:text-teal-400 mr-1.5">
+                              #{idx + 1}
+                            </span>
+                            {z.name}
+                          </p>
                           <p className="text-xs font-mono text-slate-500 dark:text-slate-400 tabular-nums">
                             {z.centerLat.toFixed(6)}, {z.centerLng.toFixed(6)} · Radius {z.radiusMeters}m
                           </p>
@@ -947,7 +1052,7 @@ export function AdminControlPanel({
                             type="button"
                             onClick={() => handleRemoveZone(z.id)}
                             className="text-slate-400 hover:text-rose-500"
-                            aria-label={`Remove zone ${z.name}`}
+                            aria-label={`Remove location ${z.name}`}
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
@@ -956,60 +1061,63 @@ export function AdminControlPanel({
                     ))}
                   </div>
 
-                  <form
-                    onSubmit={handleAddGeofenceZone}
-                    className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3"
-                  >
-                    <div className="flex items-center justify-between">
-                      <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                        Add Additional Circular Geofence to {activeWs.code}
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => fillFromCurrentGps('zone')}
-                        disabled={locatingGps}
-                        className="inline-flex items-center gap-1 text-xs font-semibold text-teal-600 dark:text-teal-400 hover:underline"
-                      >
-                        <Crosshair className="w-3.5 h-3.5" />
-                        Use My GPS
-                      </button>
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                  {showAddLocationForm && activeWs.geofences.length < 10 && (
+                    <form
+                      onSubmit={handleAddGeofenceZone}
+                      className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                          Pin New Location for {activeWs.name} (Blue pins show existing locations)
+                        </p>
+                        <span className="text-[11px] font-mono text-slate-500">
+                          {activeWs.geofences.length} / 10 used
+                        </span>
+                      </div>
+
                       <input
                         value={newZoneName}
                         onChange={(e) => setNewZoneName(e.target.value)}
-                        placeholder="Zone label (e.g. Loading Dock)"
+                        placeholder="Location label (e.g. Branch B, Loading Dock, Client Site 2)"
                         required
-                        className="sm:col-span-2 px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950/70 text-sm"
+                        className="w-full px-3.5 py-2.5 min-h-[42px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950/70 text-sm"
                       />
-                      <input
-                        value={newZoneRadius}
-                        onChange={(e) => setNewZoneRadius(e.target.value)}
-                        placeholder="Radius (m)"
-                        className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950/70 text-sm font-mono"
+
+                      <WorkspaceLocationPicker
+                        value={newZoneLocation}
+                        existingZones={activeWs.geofences}
+                        title="Search, Pin on Map, or Use Current Location"
+                        onChange={(next) => {
+                          setNewZoneLocation(next);
+                          if (next.address && !newZoneName) {
+                            setNewZoneName(next.address.split(',')[0].trim().slice(0, 60));
+                          }
+                        }}
+                        heightClass="h-64"
                       />
-                      <button
-                        type="submit"
-                        className="px-3 py-2 min-h-[44px] rounded-xl bg-teal-500 hover:bg-teal-400 text-slate-950 text-sm font-bold"
-                      >
-                        Add Zone
-                      </button>
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <input
-                        value={newZoneLat}
-                        onChange={(e) => setNewZoneLat(e.target.value)}
-                        placeholder={`Center Lat (default ${(activeWs.geofences[0]?.centerLat ?? 0).toFixed(5)})`}
-                        className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950/70 text-xs font-mono"
-                      />
-                      <input
-                        value={newZoneLng}
-                        onChange={(e) => setNewZoneLng(e.target.value)}
-                        placeholder={`Center Lng (default ${(activeWs.geofences[0]?.centerLng ?? 0).toFixed(5)})`}
-                        className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950/70 text-xs font-mono"
-                      />
-                    </div>
-                  </form>
+
+                      <div className="flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowAddLocationForm(false);
+                            setNewZoneName('');
+                            setNewZoneLocation({ lat: null, lng: null, radiusMeters: 100 });
+                          }}
+                          className="px-4 py-2.5 min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="submit"
+                          className="inline-flex items-center gap-1.5 px-5 py-2.5 min-h-[44px] rounded-xl bg-teal-500 hover:bg-teal-400 text-slate-950 text-sm font-bold"
+                        >
+                          <Plus className="w-4 h-4" />
+                          Save Location to {activeWs.code}
+                        </button>
+                      </div>
+                    </form>
+                  )}
                 </div>
               </>
             ) : (

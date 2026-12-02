@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useMemo, useState, useCallback } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   collection,
@@ -179,6 +179,13 @@ interface CrewOSContextValue {
     firstWorkspaceAddress?: string;
     firstWorkspaceLat?: number;
     firstWorkspaceLng?: number;
+    firstWorkspaceRadiusMeters?: number;
+    extraLocations?: Array<{
+      name: string;
+      centerLat: number;
+      centerLng: number;
+      radiusMeters: number;
+    }>;
   }) => Promise<{ ok: boolean; orgId?: string; workspaceCode8?: string; error?: string }>;
   switchOrganization: (orgId: string) => Promise<void>;
   acceptInvite: (params: {
@@ -270,6 +277,12 @@ interface CrewOSContextValue {
     centerLat: number;
     centerLng: number;
     radiusMeters: number;
+    extraLocations?: Array<{
+      name: string;
+      centerLat: number;
+      centerLng: number;
+      radiusMeters: number;
+    }>;
   }) => Promise<{ ok: boolean; workspaceCode8?: string }>;
   ensureWorkspaceCode8: (workspaceId: string) => Promise<string | null>;
   updateWorkspaceGeofences: (workspaceId: string, geofences: GeofenceZone[]) => Promise<void>;
@@ -438,7 +451,31 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
   const [userProfile, setUserProfile] = useState<UserProfileDoc | null>(null);
   const [userOrgs, setUserOrgs] = useState<UserOrgSummary[]>([]);
   const [activeOrgId, setActiveOrgId] = useState<string>('');
+  const [verifiedOrgId, setVerifiedOrgId] = useState<string>('');
   const [showOrgOnboarding, setShowOrgOnboarding] = useState(false);
+
+  // Track every active Firestore onSnapshot unsubscribe so logout() can tear them down
+  // synchronously BEFORE Firebase Auth revokes the token (preventing permission error storms).
+  const activeUnsubsRef = useRef<Set<() => void>>(new Set());
+
+  const trackUnsub = useCallback((unsub: () => void) => {
+    activeUnsubsRef.current.add(unsub);
+    return () => {
+      activeUnsubsRef.current.delete(unsub);
+      unsub();
+    };
+  }, []);
+
+  const detachAllListeners = useCallback(() => {
+    activeUnsubsRef.current.forEach((unsub) => {
+      try {
+        unsub();
+      } catch {
+        // Ignore already-closed listener
+      }
+    });
+    activeUnsubsRef.current.clear();
+  }, []);
 
   const [sessionWorkspaceId, setSessionWorkspaceId] = useState<string>(() =>
     typeof window !== 'undefined' ? window.sessionStorage.getItem(SESSION_WS_KEY) || '' : ''
@@ -520,6 +557,7 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
         setUserProfile(null);
         setUserOrgs([]);
         setActiveOrgId('');
+        setVerifiedOrgId('');
         setOrg(null);
         setMembers([]);
         setDepartments([]);
@@ -541,41 +579,50 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
     if (!authReady || !user) return;
     setProfileReady(false);
     const userRef = doc(db, 'users', user.uid);
-    const unsub = onSnapshot(
-      userRef,
-      (snap) => {
-        if (snap.exists()) {
-          const raw = snap.data() as Partial<UserProfileDoc>;
-          const orgIds = Array.isArray(raw.orgIds)
-            ? raw.orgIds
-            : raw.activeOrgId
-              ? [raw.activeOrgId]
-              : [];
-          const profile: UserProfileDoc = {
-            uid: user.uid,
-            displayName: raw.displayName || user.displayName || 'Crew Member',
-            avatarInitials: raw.avatarInitials || getInitials(user.displayName || 'U'),
-            activeOrgId: raw.activeOrgId || orgIds[0] || '',
-            orgIds,
-          };
-          setUserProfile(profile);
-          setActiveOrgId((prev) => {
-            if (prev && orgIds.includes(prev)) return prev;
-            return profile.activeOrgId || orgIds[0] || '';
-          });
-        } else {
-          setUserProfile(null);
-          setActiveOrgId('');
+    const unsub = trackUnsub(
+      onSnapshot(
+        userRef,
+        (snap) => {
+          // Ignore local latency-compensated snapshots while an org creation WriteBatch
+          // is still in flight; otherwise subcollection listeners fire before userLinks/{uid}
+          // exists on the server and fail with Missing or insufficient permissions.
+          if (snap.metadata.hasPendingWrites) {
+            return;
+          }
+          if (snap.exists()) {
+            const raw = snap.data() as Partial<UserProfileDoc>;
+            const orgIds = Array.isArray(raw.orgIds)
+              ? raw.orgIds
+              : raw.activeOrgId
+                ? [raw.activeOrgId]
+                : [];
+            const profile: UserProfileDoc = {
+              uid: user.uid,
+              displayName: raw.displayName || user.displayName || 'Crew Member',
+              avatarInitials: raw.avatarInitials || getInitials(user.displayName || 'U'),
+              activeOrgId: raw.activeOrgId || orgIds[0] || '',
+              orgIds,
+            };
+            setUserProfile(profile);
+            setActiveOrgId((prev) => {
+              if (prev && orgIds.includes(prev)) return prev;
+              return profile.activeOrgId || orgIds[0] || '';
+            });
+          } else {
+            setUserProfile(null);
+            setActiveOrgId('');
+          }
+          setProfileReady(true);
+        },
+        (err) => {
+          if (!auth.currentUser) return;
+          console.error('User profile listener error:', err);
+          setProfileReady(true);
         }
-        setProfileReady(true);
-      },
-      (err) => {
-        console.error('User profile listener error:', err);
-        setProfileReady(true);
-      }
+      )
     );
     return () => unsub();
-  }, [authReady, user]);
+  }, [authReady, user, trackUnsub]);
 
   // Resolve lightweight summaries for all orgs the user belongs to
   useEffect(() => {
@@ -617,9 +664,51 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
     };
   }, [user, userProfile, activeOrgId]);
 
-  // Real-time Firestore listeners for the active organization
+  // Master Gate Verification: confirm orgs/{activeOrgId}/userLinks/{uid} is committed & active
+  // on the server BEFORE attaching any subcollection listeners (prevents race/offboarded errors).
   useEffect(() => {
     if (!authReady || !user || !profileReady || !activeOrgId) {
+      setVerifiedOrgId('');
+      return;
+    }
+
+    setVerifiedOrgId('');
+    setLoadingOrg(true);
+    setOrgError(null);
+
+    const linkRef = doc(db, `orgs/${activeOrgId}/userLinks/${user.uid}`);
+    const unsub = trackUnsub(
+      onSnapshot(
+        linkRef,
+        (snap) => {
+          // Wait for server confirmation if write batch is still committing
+          if (snap.metadata.hasPendingWrites) {
+            return;
+          }
+          if (snap.exists() && snap.data()?.status === 'active') {
+            setVerifiedOrgId(activeOrgId);
+            setOrgError(null);
+          } else {
+            setVerifiedOrgId('');
+            setOrg(null);
+            setLoadingOrg(false);
+          }
+        },
+        (err) => {
+          if (!auth.currentUser) return;
+          console.error(`Membership verification error on orgs/${activeOrgId}/userLinks/${user.uid}:`, err);
+          setVerifiedOrgId('');
+          setLoadingOrg(false);
+        }
+      )
+    );
+
+    return () => unsub();
+  }, [authReady, user, profileReady, activeOrgId, trackUnsub]);
+
+  // Real-time Firestore listeners for the server-verified active organization
+  useEffect(() => {
+    if (!authReady || !user || !profileReady || !verifiedOrgId) {
       setOrg(null);
       setMembers([]);
       setDepartments([]);
@@ -636,26 +725,31 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
       setChannels([]);
       setResources([]);
       setAuditLogs([]);
-      setLoadingOrg(false);
+      if (!activeOrgId) {
+        setLoadingOrg(false);
+      }
       return;
     }
 
     setLoadingOrg(true);
     setOrgError(null);
-    const base = `orgs/${activeOrgId}`;
+    const base = `orgs/${verifiedOrgId}`;
     const unsubs: Array<() => void> = [];
 
     unsubs.push(
-      onSnapshot(
-        doc(db, 'orgs', activeOrgId),
-        (snap) => {
-          setOrg(snap.exists() ? (snap.data() as Organization) : null);
-          setLoadingOrg(false);
-        },
-        (err) => {
-          setOrgError(err.message || 'Unable to access organization.');
-          setLoadingOrg(false);
-        }
+      trackUnsub(
+        onSnapshot(
+          doc(db, 'orgs', verifiedOrgId),
+          (snap) => {
+            setOrg(snap.exists() ? (snap.data() as Organization) : null);
+            setLoadingOrg(false);
+          },
+          (err) => {
+            if (!auth.currentUser) return;
+            setOrgError(err.message || 'Unable to access organization.');
+            setLoadingOrg(false);
+          }
+        )
       )
     );
 
@@ -666,24 +760,30 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
       transform?: (raw: T) => T
     ) => {
       const fullPath = `${base}/${subPath}`;
-      const q = query(collection(db, fullPath), where('orgId', '==', activeOrgId));
-      const u = onSnapshot(
-        q,
-        (snap) => {
-          const rows = snap.docs.map((d) => {
-            const data = d.data() as T;
-            return transform ? transform(data) : data;
-          });
-          setter(rows);
-        },
-        (err) => {
-          if (ignorePermissionError) {
-            setter([]);
-            return;
+      const q = query(collection(db, fullPath), where('orgId', '==', verifiedOrgId));
+      const u = trackUnsub(
+        onSnapshot(
+          q,
+          (snap) => {
+            const rows = snap.docs.map((d) => {
+              const data = d.data() as T;
+              return transform ? transform(data) : data;
+            });
+            setter(rows);
+          },
+          (err) => {
+            if (!auth.currentUser) {
+              setter([]);
+              return;
+            }
+            if (ignorePermissionError) {
+              setter([]);
+              return;
+            }
+            console.error(`Listener error on ${fullPath}:`, err);
+            setOrgError(err.message || `Permission error reading ${subPath}`);
           }
-          console.error(`Listener error on ${fullPath}:`, err);
-          setOrgError(err.message || `Permission error reading ${subPath}`);
-        }
+        )
       );
       unsubs.push(u);
     };
@@ -717,7 +817,7 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
     return () => {
       unsubs.forEach((u) => u());
     };
-  }, [authReady, user, profileReady, activeOrgId]);
+  }, [authReady, user, profileReady, verifiedOrgId, activeOrgId, trackUnsub]);
 
   // Authenticated member in active organization
   const actingMember = useMemo(() => {
@@ -967,6 +1067,12 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
   );
 
   const logout = useCallback(async () => {
+    // Synchronously detach all Firestore listeners BEFORE revoking Firebase Auth token
+    // so open streams never fire Missing or insufficient permissions errors during sign-out.
+    detachAllListeners();
+    setVerifiedOrgId('');
+    setActiveOrgId('');
+    setOrgError(null);
     setSessionWorkspaceId('');
     setActiveDepartmentId('');
     if (typeof window !== 'undefined') {
@@ -974,7 +1080,7 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
       window.sessionStorage.removeItem(SESSION_DEPT_KEY);
     }
     await signOutCrewOS();
-  }, []);
+  }, [detachAllListeners]);
 
   // Day-1 Production: Create a real organization + auto-generated 8-digit first workspace
   const createOrganization = useCallback(
@@ -987,6 +1093,13 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
       firstWorkspaceAddress?: string;
       firstWorkspaceLat?: number;
       firstWorkspaceLng?: number;
+      firstWorkspaceRadiusMeters?: number;
+      extraLocations?: Array<{
+        name: string;
+        centerLat: number;
+        centerLng: number;
+        radiusMeters: number;
+      }>;
     }) => {
       if (!user) return { ok: false, error: 'You must be signed in.' };
       const cleanName = params.orgName.trim();
@@ -1028,7 +1141,29 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
         updatedAt: ts,
       });
 
-      // 2. First Workspace with Auto-Generated 8-Digit Workspace ID
+      const primaryGeofence: GeofenceZone = {
+        id: makeId('gf'),
+        name: `${firstWsCode} Primary Location`,
+        shape: 'circle',
+        centerLat: typeof params.firstWorkspaceLat === 'number' && Number.isFinite(params.firstWorkspaceLat) ? params.firstWorkspaceLat : 37.7749,
+        centerLng: typeof params.firstWorkspaceLng === 'number' && Number.isFinite(params.firstWorkspaceLng) ? params.firstWorkspaceLng : -122.4194,
+        radiusMeters: Math.max(20, Math.min(2000, Number(params.firstWorkspaceRadiusMeters) || 120)),
+        active: true,
+      };
+      const additionalGeofences: GeofenceZone[] = (params.extraLocations ?? [])
+        .filter((loc) => Number.isFinite(loc.centerLat) && Number.isFinite(loc.centerLng))
+        .slice(0, 9)
+        .map((loc, idx) => ({
+          id: makeId(`gf${idx}`),
+          name: (loc.name.trim() || `${firstWsCode} Location ${idx + 2}`).slice(0, 60),
+          shape: 'circle',
+          centerLat: loc.centerLat,
+          centerLng: loc.centerLng,
+          radiusMeters: Math.max(20, Math.min(2000, Number(loc.radiusMeters) || 100)),
+          active: true,
+        }));
+
+      // 2. First Workspace with Auto-Generated 8-Digit Workspace ID & multi-location geofences
       batch.set(doc(db, `orgs/${newOrgId}/workspaces/${firstWsId}`), {
         id: firstWsId,
         orgId: newOrgId,
@@ -1040,17 +1175,7 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
         operatingHours: 'Mon–Fri 08:00 – 19:00',
         emergencyInfo: 'Contact workspace supervisor or local emergency services.',
         status: 'active',
-        geofences: [
-          {
-            id: makeId('gf'),
-            name: `${firstWsCode} Primary Perimeter`,
-            shape: 'circle',
-            centerLat: typeof params.firstWorkspaceLat === 'number' && Number.isFinite(params.firstWorkspaceLat) ? params.firstWorkspaceLat : 37.7749,
-            centerLng: typeof params.firstWorkspaceLng === 'number' && Number.isFinite(params.firstWorkspaceLng) ? params.firstWorkspaceLng : -122.4194,
-            radiusMeters: 150,
-            active: true,
-          },
-        ],
+        geofences: [primaryGeofence, ...additionalGeofences],
         createdAt: ts,
         updatedAt: ts,
       });
@@ -1847,7 +1972,7 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
     [activeOrgId, pushToast]
   );
 
-  // Create Workspace with Auto-Generated 8-Digit Workspace ID
+  // Create Workspace with Auto-Generated 8-Digit Workspace ID & multi-location geofences
   const createWorkspace = useCallback(
     async (params: {
       name: string;
@@ -1857,12 +1982,40 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
       centerLat: number;
       centerLng: number;
       radiusMeters: number;
+      extraLocations?: Array<{
+        name: string;
+        centerLat: number;
+        centerLng: number;
+        radiusMeters: number;
+      }>;
     }): Promise<{ ok: boolean; workspaceCode8?: string }> => {
       if (!activeOrgId || !org) return { ok: false };
       const wsId = makeId('ws');
       const workspaceCode8 = await allocateUniqueWorkspaceCode8();
       const wsPath = `orgs/${activeOrgId}/workspaces/${wsId}`;
       const ts = serverTimestamp();
+
+      const primaryZone: GeofenceZone = {
+        id: makeId('gf'),
+        name: `${params.code.toUpperCase()} Primary Location`,
+        shape: 'circle',
+        centerLat: params.centerLat,
+        centerLng: params.centerLng,
+        radiusMeters: Math.max(20, Math.min(2000, Number(params.radiusMeters) || 100)),
+        active: true,
+      };
+      const extraZones: GeofenceZone[] = (params.extraLocations ?? [])
+        .filter((loc) => Number.isFinite(loc.centerLat) && Number.isFinite(loc.centerLng))
+        .slice(0, 9)
+        .map((loc, idx) => ({
+          id: makeId(`gf${idx}`),
+          name: (loc.name.trim() || `${params.code.toUpperCase()} Location ${idx + 2}`).slice(0, 60),
+          shape: 'circle',
+          centerLat: loc.centerLat,
+          centerLng: loc.centerLng,
+          radiusMeters: Math.max(20, Math.min(2000, Number(loc.radiusMeters) || 100)),
+          active: true,
+        }));
 
       const batch = writeBatch(db);
       batch.set(doc(db, wsPath), {
@@ -1876,17 +2029,7 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
         operatingHours: 'Mon–Fri 08:00 – 19:00',
         emergencyInfo: 'Contact site supervisor or dial local emergency services.',
         status: 'active',
-        geofences: [
-          {
-            id: makeId('gf'),
-            name: `${params.code.toUpperCase()} Primary Perimeter`,
-            shape: 'circle',
-            centerLat: params.centerLat,
-            centerLng: params.centerLng,
-            radiusMeters: params.radiusMeters,
-            active: true,
-          },
-        ],
+        geofences: [primaryZone, ...extraZones],
         createdAt: ts,
         updatedAt: ts,
       });

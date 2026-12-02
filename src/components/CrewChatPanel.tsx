@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { collection, doc, onSnapshot, query, serverTimestamp, setDoc, where } from 'firebase/firestore';
 import { Hash, Megaphone, Send, Pin, Sparkles, X, Plus } from 'lucide-react';
 import { useCrewOS } from '../context/CrewOSContext';
-import { db, getAuthHeader, handleFirestoreError, OperationType } from '../lib/firebase';
+import { auth, db, getAuthHeader, handleFirestoreError, OperationType } from '../lib/firebase';
 import type { Channel, ChannelMessage, Task } from '../types/crewos';
 
 interface TaskDraftModalState {
@@ -58,7 +58,7 @@ export function CrewChatPanel() {
 
   // Real-time Firestore listener for selected channel messages
   useEffect(() => {
-    if (!activeChannel) {
+    if (!activeOrgId || !activeChannel || !actingMember) {
       setMessages([]);
       return;
     }
@@ -79,10 +79,13 @@ export function CrewChatPanel() {
         });
         setMessages(list);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, msgPath)
+      (err) => {
+        if (!auth.currentUser) return;
+        handleFirestoreError(err, OperationType.LIST, msgPath);
+      }
     );
     return () => unsub();
-  }, [activeOrgId, activeChannel]);
+  }, [activeOrgId, activeChannel, actingMember]);
 
   if (!actingMember) return null;
 

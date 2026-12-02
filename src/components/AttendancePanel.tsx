@@ -300,7 +300,8 @@ export function AttendancePanel() {
       (geoErr) => {
         setVerification({
           status: 'denied',
-          message: `Location permission error: ${geoErr.message}. You can retry or test using the Demo Coordinate Presets below.`,
+          code: 'GPS_PERMISSION_DENIED',
+          message: `Foreground location is required to verify you are within the workspace geofence: ${geoErr.message}.`,
         });
       },
       { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
@@ -700,93 +701,23 @@ export function AttendancePanel() {
                     </button>
                   )}
 
-                  {/* Transparent Demo Coordinate Verification Harness */}
+                  {/* Active Workspace Geofence Radius Enforcement Summary */}
                   {activeWorkspace && (
-                    <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
-                      <div className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                        Live Server Geofence Test Presets (sends real coordinates to backend Haversine validator)
-                      </div>
-                      <div className="flex flex-wrap gap-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const z = activeWorkspace.geofences.find((g) => g.active) ?? activeWorkspace.geofences[0];
-                            if (!z) return;
-                            submitObservationToServer(
-                              {
-                                lat: z.centerLat + 0.0001,
-                                lng: z.centerLng + 0.0001,
-                                accuracyMeters: 14,
-                                observedAtMs: Date.now() - 2000,
-                              },
-                              activeWorkspace.id,
-                              'Inside Zone'
-                            );
-                          }}
-                          className="px-3 py-2 rounded-lg text-xs font-medium border border-teal-300 dark:border-teal-800 text-teal-800 dark:text-teal-300 bg-teal-50/50 dark:bg-teal-950/30 hover:bg-teal-100/70 transition-colors"
-                        >
-                          Test Inside {activeWorkspace.code}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const z = activeWorkspace.geofences[0];
-                            if (!z) return;
-                            submitObservationToServer(
-                              {
-                                lat: z.centerLat + 0.0045,
-                                lng: z.centerLng + 0.0038,
-                                accuracyMeters: 16,
-                                observedAtMs: Date.now() - 2000,
-                              },
-                              activeWorkspace.id,
-                              'Outside Zone (~600m)'
-                            );
-                          }}
-                          className="px-3 py-2 rounded-lg text-xs font-medium border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 bg-red-50/40 dark:bg-red-950/20 hover:bg-red-100/60 transition-colors"
-                        >
-                          Test Outside Geofence
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const z = activeWorkspace.geofences[0];
-                            if (!z) return;
-                            submitObservationToServer(
-                              {
-                                lat: z.centerLat,
-                                lng: z.centerLng,
-                                accuracyMeters: 185,
-                                observedAtMs: Date.now() - 2000,
-                              },
-                              activeWorkspace.id,
-                              'Poor Accuracy (185m)'
-                            );
-                          }}
-                          className="px-3 py-2 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-                        >
-                          Test Low GPS Accuracy
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const z = activeWorkspace.geofences[0];
-                            if (!z) return;
-                            submitObservationToServer(
-                              {
-                                lat: z.centerLat,
-                                lng: z.centerLng,
-                                accuracyMeters: 12,
-                                observedAtMs: Date.now() - 180_000,
-                              },
-                              activeWorkspace.id,
-                              'Stale Reading (3m old)'
-                            );
-                          }}
-                          className="px-3 py-2 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-                        >
-                          Test Stale Timestamp
-                        </button>
+                    <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 text-xs text-slate-600 dark:text-slate-400 flex items-start gap-2.5">
+                      <MapPin className="w-4 h-4 text-teal-500 shrink-0 mt-0.5" />
+                      <div>
+                        <p className="font-semibold text-slate-800 dark:text-slate-200">
+                          Strict Geofence PIN Gate ·{' '}
+                          <span className="font-mono text-teal-600 dark:text-teal-400">
+                            {activeWorkspace.geofences
+                              .filter((g) => g.active)
+                              .map((g) => `${g.radiusMeters}m`)
+                              .join(' / ') || 'No active radius'}
+                          </span>
+                        </p>
+                        <p className="mt-0.5 leading-relaxed">
+                          Your device&apos;s live foreground GPS must fall inside {activeWorkspace.name}&apos;s active meter radius to generate an Attendance Register PIN. Attempts outside the radius are blocked and logged.
+                        </p>
                       </div>
                     </div>
                   )}
