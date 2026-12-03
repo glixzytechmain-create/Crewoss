@@ -680,12 +680,41 @@ service cloud.firestore {
         && data.id == notificationId
         && data.orgId == orgId
         && isValidString(data.recipientMemberId, 1, 128)
-        && data.type in ['managerkey', 'attendance', 'leave', 'shift', 'task', 'incident', 'ai']
+        && data.type in ['managerkey', 'attendance', 'leave', 'shift', 'task', 'incident', 'ai', 'event']
         && isValidString(data.title, 1, 120)
         && isValidString(data.summary, 1, 300)
         && (!('linkTo' in data) || isValidString(data.linkTo, 0, 200))
         && data.read is bool
         && data.createdAt is timestamp;
+    }
+
+    function isValidWorkforceEvent(data, orgId, eventId) {
+      return data.keys().hasAll(['id', 'orgId', 'title', 'description', 'category', 'scope', 'workspaceIds', 'date', 'startTime', 'endTime', 'allDay', 'location', 'mandatory', 'recurrence', 'status', 'organizerMemberId', 'organizerName', 'rsvps', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'orgId', 'title', 'description', 'category', 'scope', 'workspaceIds', 'departmentTag', 'date', 'endDate', 'startTime', 'endTime', 'allDay', 'location', 'meetingUrl', 'mandatory', 'capacity', 'recurrence', 'status', 'organizerMemberId', 'organizerName', 'rsvps', 'createdAt', 'updatedAt'])
+        && data.id == eventId
+        && data.orgId == orgId
+        && isValidString(data.title, 1, 160)
+        && isValidString(data.description, 0, 2000)
+        && data.category in ['all_hands', 'training', 'maintenance', 'holiday', 'compliance', 'social', 'safety_drill']
+        && data.scope in ['org', 'workspaces']
+        && data.workspaceIds is list && data.workspaceIds.size() <= 100
+        && (!('departmentTag' in data) || isValidString(data.departmentTag, 0, 80))
+        && isValidString(data.date, 10, 10)
+        && (!('endDate' in data) || isValidString(data.endDate, 0, 10))
+        && isValidString(data.startTime, 5, 5)
+        && isValidString(data.endTime, 5, 5)
+        && data.allDay is bool
+        && isValidString(data.location, 0, 200)
+        && (!('meetingUrl' in data) || isValidString(data.meetingUrl, 0, 500))
+        && data.mandatory is bool
+        && (!('capacity' in data) || (data.capacity is number && data.capacity >= 0 && data.capacity <= 100000))
+        && data.recurrence in ['none', 'weekly', 'monthly']
+        && data.status in ['scheduled', 'cancelled']
+        && isValidString(data.organizerMemberId, 1, 128)
+        && isValidString(data.organizerName, 1, 120)
+        && data.rsvps is map && data.rsvps.size() <= 1000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
     }
 
     // -------------------------------------------------------------------------
@@ -1073,6 +1102,31 @@ service cloud.firestore {
         allow create: if isValidId(orgId) && isValidId(notificationId) && hasActiveOrgAccess(orgId) && isValidNotification(incoming(), orgId, notificationId) && incoming().read == false && incoming().createdAt == request.time;
         allow update: if isValidId(orgId) && isValidId(notificationId) && hasActiveOrgAccess(orgId) && isValidNotification(incoming(), orgId, notificationId) && resource.data.recipientMemberId == getMemberId(orgId) && incoming().id == existing().id && incoming().orgId == existing().orgId && incoming().recipientMemberId == existing().recipientMemberId && incoming().createdAt == existing().createdAt && incoming().diff(existing()).affectedKeys().hasOnly(['read']) && incoming().read is bool;
         allow delete: if false;
+      }
+
+      // Workforce Events (Org/Workspace Calendar & Self-Service RSVPs)
+      match /events/{eventId} {
+        allow get: if isValidId(orgId) && isValidId(eventId) && hasActiveOrgAccess(orgId);
+        allow list: if hasActiveOrgAccess(orgId) && resource.data.orgId == orgId;
+        allow create: if isValidId(orgId) && isValidId(eventId)
+          && isValidWorkforceEvent(incoming(), orgId, eventId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (isOrgAdmin(orgId) || hasPerk(orgId, 'manage_events') || hasPerk(orgId, 'manage_shifts'));
+        allow update: if isValidId(orgId) && isValidId(eventId)
+          && isValidWorkforceEvent(incoming(), orgId, eventId)
+          && incoming().id == existing().id
+          && incoming().orgId == existing().orgId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (isOrgAdmin(orgId) || hasPerk(orgId, 'manage_events') || hasPerk(orgId, 'manage_shifts'))
+            || (hasActiveOrgAccess(orgId)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['rsvps', 'updatedAt'])
+              && incoming().rsvps.diff(existing().rsvps).affectedKeys().hasOnly([getMemberId(orgId)]))
+          );
+        allow delete: if isValidId(orgId) && isValidId(eventId)
+          && (isOrgAdmin(orgId) || hasPerk(orgId, 'manage_events') || hasPerk(orgId, 'manage_shifts'));
       }
     }
   }

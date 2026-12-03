@@ -36,6 +36,7 @@ const AdminWorkspaces = lazy(() => import('@/pages/admin/Workspaces'));
 const AdminPolicies = lazy(() => import('@/pages/admin/Policies'));
 const AdminAudit = lazy(() => import('@/pages/admin/Audit'));
 const AdminAnalytics = lazy(() => import('@/pages/admin/Analytics'));
+const EventCalendar = lazy(() => import('@/pages/shared/EventCalendar'));
 
 function PageFallback() {
   return (
@@ -227,6 +228,7 @@ export default function App() {
               <Route path="tasks" element={<EmployeeTasks />} />
               <Route path="hub" element={<EmployeeWorkstation />} />
               <Route path="culture" element={<EmployeeCulture />} />
+              <Route path="calendar" element={<EventCalendar />} />
               <Route path="profile" element={<EmployeeProfile />} />
             </Route>
 
@@ -246,6 +248,7 @@ export default function App() {
               <Route path="copilot" element={<Copilot />} />
               <Route path="attendance" element={<ManagerAttendance />} />
               <Route path="shifts" element={<ManagerShifts />} />
+              <Route path="calendar" element={<EventCalendar />} />
               <Route path="tasks" element={<ManagerTasks />} />
               <Route path="channels" element={<ManagerChannels />} />
               <Route path="reports" element={<ManagerReports />} />
@@ -263,6 +266,7 @@ export default function App() {
               <Route path="org" element={<AdminOrg />} />
               <Route path="people" element={<AdminPeople />} />
               <Route path="workspaces" element={<AdminWorkspaces />} />
+              <Route path="calendar" element={<EventCalendar />} />
               <Route path="policies" element={<AdminPolicies />} />
               <Route path="audit" element={<AdminAudit />} />
               <Route path="analytics" element={<AdminAnalytics />} />

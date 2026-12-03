@@ -9,6 +9,7 @@ export type MemberPermission =
   | 'issue_managerkey_pins'
   | 'approve_leave'
   | 'manage_shifts'
+  | 'manage_events'
   | 'manage_tasks'
   | 'manage_geofences'
   | 'manage_channels'
@@ -59,6 +60,12 @@ export const MEMBER_PERMISSION_CATALOG: PermissionDefinition[] = [
     label: 'Approve Leave Requests',
     category: 'Operations & Approvals',
     description: 'Review, approve, or reject crew leave requests with atomic balance updates.',
+  },
+  {
+    key: 'manage_events',
+    label: 'Manage Event Calendar',
+    category: 'Operations & Approvals',
+    description: 'Create, edit, publish, and cancel org-wide or workspace workforce events.',
   },
   {
     key: 'manage_shifts',
@@ -580,10 +587,48 @@ export interface NotificationItem {
   id: string;
   orgId: string;
   recipientMemberId: string;
-  type: 'managerkey' | 'attendance' | 'leave' | 'shift' | 'task' | 'incident' | 'ai';
+  type: 'managerkey' | 'attendance' | 'leave' | 'shift' | 'task' | 'incident' | 'ai' | 'event';
   title: string;
   summary: string;
   linkTo?: string;
   read: boolean;
   createdAt?: unknown;
+}
+
+export type WorkforceEventCategory =
+  | 'all_hands'
+  | 'training'
+  | 'maintenance'
+  | 'holiday'
+  | 'compliance'
+  | 'social'
+  | 'safety_drill';
+
+export type EventRsvpStatus = 'going' | 'maybe' | 'declined';
+
+export interface WorkforceEvent {
+  id: string;
+  orgId: string;
+  title: string;
+  description: string;
+  category: WorkforceEventCategory;
+  scope: 'org' | 'workspaces';
+  workspaceIds: string[];
+  departmentTag?: string;
+  date: string; // YYYY-MM-DD
+  endDate?: string; // YYYY-MM-DD
+  startTime: string; // HH:mm
+  endTime: string; // HH:mm
+  allDay: boolean;
+  location: string;
+  meetingUrl?: string;
+  mandatory: boolean;
+  capacity?: number;
+  recurrence: 'none' | 'weekly' | 'monthly';
+  status: 'scheduled' | 'cancelled';
+  organizerMemberId: string;
+  organizerName: string;
+  rsvps: Record<string, EventRsvpStatus>;
+  createdAt?: unknown;
+  updatedAt?: unknown;
 }

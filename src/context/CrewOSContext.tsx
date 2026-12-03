@@ -40,6 +40,7 @@ import type {
   ChatModerationScope,
   ChecklistItem,
   Department,
+  EventRsvpStatus,
   GeofenceZone,
   IncidentReport,
   KudoEntry,
@@ -63,6 +64,7 @@ import type {
   Team,
   Workspace,
   WorkspaceCodeIndex,
+  WorkforceEvent,
   WorkstationResource,
 } from '../types/crewos';
 
@@ -161,6 +163,7 @@ interface CrewOSContextValue {
   skills: SkillRecord[];
   kudos: KudoEntry[];
   notifications: NotificationItem[];
+  events: WorkforceEvent[];
   tasks: Task[];
   channels: Channel[];
   resources: WorkstationResource[];
@@ -438,6 +441,54 @@ interface CrewOSContextValue {
   }) => Promise<void>;
   markNotificationRead: (notificationId: string) => Promise<void>;
 
+  // Workforce Event Calendar
+  createWorkforceEvent: (params: {
+    title: string;
+    description: string;
+    category: WorkforceEvent['category'];
+    scope: WorkforceEvent['scope'];
+    workspaceIds: string[];
+    departmentTag?: string;
+    date: string;
+    endDate?: string;
+    startTime: string;
+    endTime: string;
+    allDay: boolean;
+    location: string;
+    meetingUrl?: string;
+    mandatory: boolean;
+    capacity?: number;
+    recurrence: WorkforceEvent['recurrence'];
+    notifyCrew?: boolean;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  updateWorkforceEvent: (
+    eventId: string,
+    patch: Partial<
+      Pick<
+        WorkforceEvent,
+        | 'title'
+        | 'description'
+        | 'category'
+        | 'scope'
+        | 'workspaceIds'
+        | 'departmentTag'
+        | 'date'
+        | 'endDate'
+        | 'startTime'
+        | 'endTime'
+        | 'allDay'
+        | 'location'
+        | 'meetingUrl'
+        | 'mandatory'
+        | 'capacity'
+        | 'recurrence'
+        | 'status'
+      >
+    >,
+  ) => Promise<void>;
+  rsvpWorkforceEvent: (eventId: string, status: EventRsvpStatus) => Promise<void>;
+  deleteWorkforceEvent: (eventId: string) => Promise<void>;
+
   // Tasks
   createTask: (params: {
     title: string;
@@ -629,6 +680,7 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
   const [skills, setSkills] = useState<SkillRecord[]>([]);
   const [kudos, setKudos] = useState<KudoEntry[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [events, setEvents] = useState<WorkforceEvent[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [channels, setChannels] = useState<Channel[]>([]);
   const [resources, setResources] = useState<WorkstationResource[]>([]);
@@ -981,6 +1033,25 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
   }, [authReady, user, verifiedOrgId, actingMember]);
 
   useEffect(() => {
+    if (!authReady || !user || !verifiedOrgId || !actingMember) {
+      setEvents([]);
+      return;
+    }
+    const q = query(collection(db, `orgs/${verifiedOrgId}/events`), where('orgId', '==', verifiedOrgId));
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        setEvents(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<WorkforceEvent, 'id'>) })));
+      },
+      (err) => {
+        if (!auth.currentUser) return;
+        console.warn('Events listener warning:', err.message);
+      },
+    );
+    return () => unsub();
+  }, [authReady, user, verifiedOrgId, actingMember]);
+
+  useEffect(() => {
     if (
       !authReady ||
       !user ||
@@ -1007,6 +1078,25 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!authReady || !user || !verifiedOrgId || !actingMember) {
+      setEvents([]);
+      return;
+    }
+    const q = query(collection(db, `orgs/${verifiedOrgId}/events`), where('orgId', '==', verifiedOrgId));
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        setEvents(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<WorkforceEvent, 'id'>) })));
+      },
+      (err) => {
+        if (!auth.currentUser) return;
+        console.warn('Events listener warning:', err.message);
+      },
+    );
+    return () => unsub();
+  }, [authReady, user, verifiedOrgId, actingMember]);
+
+  useEffect(() => {
+    if (!authReady || !user || !verifiedOrgId || !actingMember) {
       setNotifications([]);
       return;
     }
@@ -1023,6 +1113,25 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
       (err) => {
         if (!auth.currentUser) return;
         console.warn('Notifications listener warning:', err.message);
+      },
+    );
+    return () => unsub();
+  }, [authReady, user, verifiedOrgId, actingMember]);
+
+  useEffect(() => {
+    if (!authReady || !user || !verifiedOrgId || !actingMember) {
+      setEvents([]);
+      return;
+    }
+    const q = query(collection(db, `orgs/${verifiedOrgId}/events`), where('orgId', '==', verifiedOrgId));
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        setEvents(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<WorkforceEvent, 'id'>) })));
+      },
+      (err) => {
+        if (!auth.currentUser) return;
+        console.warn('Events listener warning:', err.message);
       },
     );
     return () => unsub();
@@ -3895,6 +4004,164 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
     [activeOrgId],
   );
 
+  const createWorkforceEvent = useCallback(
+    async (params: {
+      title: string;
+      description: string;
+      category: WorkforceEvent['category'];
+      scope: WorkforceEvent['scope'];
+      workspaceIds: string[];
+      departmentTag?: string;
+      date: string;
+      endDate?: string;
+      startTime: string;
+      endTime: string;
+      allDay: boolean;
+      location: string;
+      meetingUrl?: string;
+      mandatory: boolean;
+      capacity?: number;
+      recurrence: WorkforceEvent['recurrence'];
+      notifyCrew?: boolean;
+    }): Promise<{ ok: boolean; error?: string }> => {
+      if (!actingMember || !activeOrgId) return { ok: false, error: 'Not signed in.' };
+      if (!params.title.trim()) return { ok: false, error: 'Event title is required.' };
+      const eventId = makeId('evt');
+      const path = `orgs/${activeOrgId}/events/${eventId}`;
+      try {
+        const cleanWorkspaces = params.scope === 'org' ? [] : params.workspaceIds.filter(Boolean);
+        await setDoc(doc(db, path), {
+          id: eventId,
+          orgId: activeOrgId,
+          title: params.title.trim().slice(0, 140),
+          description: params.description.trim().slice(0, 1200),
+          category: params.category,
+          scope: params.scope,
+          workspaceIds: cleanWorkspaces,
+          ...(params.departmentTag?.trim() ? { departmentTag: params.departmentTag.trim().slice(0, 60) } : {}),
+          date: params.date,
+          ...(params.endDate ? { endDate: params.endDate } : {}),
+          startTime: params.startTime,
+          endTime: params.endTime,
+          allDay: params.allDay,
+          location: params.location.trim().slice(0, 160) || 'Org-wide',
+          ...(params.meetingUrl?.trim() ? { meetingUrl: params.meetingUrl.trim().slice(0, 300) } : {}),
+          mandatory: params.mandatory,
+          ...(typeof params.capacity === 'number' && params.capacity > 0 ? { capacity: Math.round(params.capacity) } : {}),
+          recurrence: params.recurrence,
+          status: 'scheduled',
+          organizerMemberId: actingMember.id,
+          organizerName: actingMember.displayName,
+          rsvps: { [actingMember.id]: 'going' },
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        await writeAuditLog({
+          action: 'event.created',
+          targetType: 'event',
+          targetId: eventId,
+          summary: `${actingMember.displayName} scheduled "${params.title.trim()}" on ${params.date} (${params.scope}).`,
+        });
+        if (params.notifyCrew !== false) {
+          const recipients = members.filter(
+            (m) =>
+              m.status === 'active' &&
+              m.id !== actingMember.id &&
+              (params.scope === 'org' ||
+                cleanWorkspaces.length === 0 ||
+                m.workspaceIds.some((wid) => cleanWorkspaces.includes(wid))),
+          );
+          for (const recipient of recipients) {
+            void createNotification({
+              recipientMemberId: recipient.id,
+              type: 'event',
+              title: `${params.mandatory ? 'Mandatory Event' : 'New Event'}: ${params.title.trim()}`,
+              summary: `${params.date}${params.allDay ? ' · All day' : ` · ${params.startTime}–${params.endTime}`} · ${params.location.trim() || 'Org-wide'}`,
+              linkTo: '/app/calendar',
+            });
+          }
+        }
+        pushToast('success', `Event "${params.title.trim()}" published.`);
+        return { ok: true };
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, path);
+        return { ok: false, error: 'Failed to create event.' };
+      }
+    },
+    [actingMember, activeOrgId, members, createNotification, writeAuditLog, pushToast],
+  );
+
+  const updateWorkforceEvent = useCallback(
+    async (
+      eventId: string,
+      patch: Partial<
+        Pick<
+          WorkforceEvent,
+          | 'title'
+          | 'description'
+          | 'category'
+          | 'scope'
+          | 'workspaceIds'
+          | 'departmentTag'
+          | 'date'
+          | 'endDate'
+          | 'startTime'
+          | 'endTime'
+          | 'allDay'
+          | 'location'
+          | 'meetingUrl'
+          | 'mandatory'
+          | 'capacity'
+          | 'recurrence'
+          | 'status'
+        >
+      >,
+    ) => {
+      if (!activeOrgId) return;
+      const path = `orgs/${activeOrgId}/events/${eventId}`;
+      try {
+        await updateDoc(doc(db, path), { ...patch, updatedAt: serverTimestamp() });
+        pushToast('success', 'Event updated.');
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, path);
+      }
+    },
+    [activeOrgId, pushToast],
+  );
+
+  const rsvpWorkforceEvent = useCallback(
+    async (eventId: string, status: EventRsvpStatus) => {
+      if (!actingMember || !activeOrgId) return;
+      const ev = events.find((e) => e.id === eventId);
+      if (!ev) return;
+      const path = `orgs/${activeOrgId}/events/${eventId}`;
+      try {
+        await updateDoc(doc(db, path), {
+          rsvps: { ...(ev.rsvps ?? {}), [actingMember.id]: status },
+          updatedAt: serverTimestamp(),
+        });
+        pushToast('success', `RSVP set to ${status}.`);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, path);
+      }
+    },
+    [actingMember, activeOrgId, events, pushToast],
+  );
+
+  const deleteWorkforceEvent = useCallback(
+    async (eventId: string) => {
+      if (!activeOrgId) return;
+      const path = `orgs/${activeOrgId}/events/${eventId}`;
+      try {
+        await deleteDoc(doc(db, path));
+        pushToast('success', 'Event deleted.');
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, path);
+      }
+    },
+    [activeOrgId, pushToast],
+  );
+
   const reportBrokenResource = useCallback(
     async (resourceId: string) => {
       if (!activeOrgId) return;
@@ -3951,6 +4218,7 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
     skills,
     kudos,
     notifications,
+    events,
     tasks,
     channels,
     resources,
@@ -4013,6 +4281,10 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
     sendKudo,
     createNotification,
     markNotificationRead,
+    createWorkforceEvent,
+    updateWorkforceEvent,
+    rsvpWorkforceEvent,
+    deleteWorkforceEvent,
     createTask,
     updateTaskProgress,
     canModerateChannel,
