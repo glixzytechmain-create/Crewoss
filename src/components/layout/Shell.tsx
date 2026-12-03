@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
 import { NavLink, Outlet, Link, useLocation, useNavigate } from 'react-router'
 import { motion, AnimatePresence } from 'motion/react'
-import { Bell, LogOut, MoreHorizontal, WifiOff, X } from 'lucide-react'
+import { Bell, CheckCircle2, LogOut, Megaphone, MoreHorizontal, Search, WifiOff, X } from 'lucide-react'
 import { NAV, type Surface } from './nav'
 import { cn } from '@/lib/utils'
 import { Logo } from '@/components/ui/Logo'
+import { GlobalSpotlight } from '@/components/GlobalSpotlight'
 import { useCrewOS } from '@/context/CrewOSContext'
 
 const LABEL: Record<Surface, string> = { app: 'Crew', manager: 'Manager', admin: 'Admin' }
@@ -17,16 +18,25 @@ export default function Shell({ surface }: { surface: Surface }) {
   const overflowItems = items.slice(4)
   const [moreOpen, setMoreOpen] = useState(false)
   const [notifOpen, setNotifOpen] = useState(false)
+  const [spotlightOpen, setSpotlightOpen] = useState(false)
   const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true))
 
   useEffect(() => {
     const onOnline = () => setIsOnline(true)
     const onOffline = () => setIsOnline(false)
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        setSpotlightOpen((v) => !v)
+      }
+    }
     window.addEventListener('online', onOnline)
     window.addEventListener('offline', onOffline)
+    window.addEventListener('keydown', onKeyDown)
     return () => {
       window.removeEventListener('online', onOnline)
       window.removeEventListener('offline', onOffline)
+      window.removeEventListener('keydown', onKeyDown)
     }
   }, [])
 
@@ -35,10 +45,24 @@ export default function Shell({ surface }: { surface: Surface }) {
     actingMember,
     isAdmin,
     hasAnyDelegatedPerks,
+    hasPerk,
     notifications,
     markNotificationRead,
+    broadcasts,
+    acknowledgeBroadcast,
+    resolveBroadcast,
     logout,
   } = useCrewOS()
+
+  const activeBroadcasts = broadcasts.filter(
+    (b) =>
+      b.active &&
+      (b.scope === 'org' ||
+        !actingMember ||
+        b.workspaceIds.length === 0 ||
+        b.workspaceIds.some((wid) => actingMember.workspaceIds.includes(wid))),
+  )
+  const canResolveBroadcast = isAdmin || hasPerk('manage_channels') || hasPerk('manage_shifts')
 
   const unreadCount = notifications.filter((n) => !n.read).length
 
@@ -60,7 +84,7 @@ export default function Shell({ surface }: { surface: Surface }) {
       .toUpperCase() || 'CO'
 
   return (
-    <div className="flex h-full bg-paper">
+    <div className="flex min-h-dvh w-full bg-paper md:h-dvh md:overflow-hidden">
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:bg-ink focus:px-3 focus:py-2 focus:font-mono focus:text-[11px] focus:uppercase focus:text-paper"
@@ -72,6 +96,14 @@ export default function Shell({ surface }: { surface: Surface }) {
           <Link to="/" aria-label="CrewOS home">
             <Logo />
           </Link>
+          <button
+            type="button"
+            onClick={() => setSpotlightOpen(true)}
+            aria-label="Open command spotlight (Cmd+K)"
+            className="inline-flex items-center gap-1 border border-rule bg-paper px-2 py-1 font-mono text-[10px] text-muted hover:border-ink hover:text-ink"
+          >
+            <Search className="size-3" /> ⌘K
+          </button>
         </div>
         {org && (
           <div className="border-b border-rule px-4 py-2 font-mono text-[10px] uppercase tracking-[0.08em] text-muted truncate">
@@ -237,7 +269,7 @@ export default function Shell({ surface }: { surface: Surface }) {
         </div>
 
         <main id="main-content" className="flex-1 overflow-y-auto overflow-x-hidden px-4 py-5 pb-24 sm:px-6 md:px-8 md:py-7 md:pb-8">
-          <div className="mx-auto flex min-h-full w-full max-w-[1160px] flex-col justify-between 2xl:max-w-[1360px]">
+          <div className="mx-auto flex min-h-full w-full max-w-[1280px] flex-col justify-between 2xl:max-w-[1520px]">
             {!isOnline && (
               <div
                 role="status"
@@ -245,6 +277,60 @@ export default function Shell({ surface }: { surface: Surface }) {
               >
                 <WifiOff className="size-3.5 shrink-0" />
                 Offline mode — check-in and live sync require connectivity.
+              </div>
+            )}
+            {activeBroadcasts.length > 0 && (
+              <div className="mb-4 space-y-2">
+                {activeBroadcasts.map((b) => {
+                  const acked = actingMember ? b.acknowledgedByMemberIds.includes(actingMember.id) : false
+                  return (
+                    <div
+                      key={b.id}
+                      role="alert"
+                      className={cn(
+                        'flex flex-wrap items-center justify-between gap-3 border px-3.5 py-2.5',
+                        b.severity === 'critical'
+                          ? 'border-red bg-red/10 text-ink'
+                          : b.severity === 'warning'
+                            ? 'border-amber bg-amber/10 text-ink'
+                            : 'border-orange bg-orange/10 text-ink',
+                      )}
+                    >
+                      <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                        <Megaphone className="mt-0.5 size-4 shrink-0 text-orange" />
+                        <div className="min-w-0">
+                          <div className="font-mono text-[11px] font-semibold uppercase tracking-[0.06em]">
+                            {b.title} · <span className="text-muted">by {b.createdByName}</span>
+                          </div>
+                          <p className="text-[12px] text-ink-2">{b.message}</p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-[10px] text-muted">
+                          {b.acknowledgedByMemberIds.length} ack
+                        </span>
+                        {!acked && (
+                          <button
+                            type="button"
+                            onClick={() => void acknowledgeBroadcast(b.id)}
+                            className="inline-flex items-center gap-1 border border-ink bg-ink px-2.5 py-1 font-mono text-[10px] uppercase text-paper hover:bg-orange hover:border-orange"
+                          >
+                            <CheckCircle2 className="size-3" /> Ack
+                          </button>
+                        )}
+                        {canResolveBroadcast && (
+                          <button
+                            type="button"
+                            onClick={() => void resolveBroadcast(b.id)}
+                            className="border border-rule bg-paper px-2.5 py-1 font-mono text-[10px] uppercase text-muted hover:border-ink hover:text-ink"
+                          >
+                            Resolve
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )
+                })}
               </div>
             )}
             <AnimatePresence mode="wait">
@@ -339,6 +425,7 @@ export default function Shell({ surface }: { surface: Surface }) {
             </div>
           </div>
         )}
+        <GlobalSpotlight open={spotlightOpen} onClose={() => setSpotlightOpen(false)} allowedSurfaces={allowedSurfaces} />
       </div>
     </div>
   )

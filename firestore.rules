@@ -718,6 +718,24 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidBroadcast(data, orgId, broadcastId) {
+      return data.keys().hasAll(['id', 'orgId', 'title', 'message', 'severity', 'scope', 'workspaceIds', 'active', 'createdByMemberId', 'createdByName', 'acknowledgedByMemberIds', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'orgId', 'title', 'message', 'severity', 'scope', 'workspaceIds', 'active', 'createdByMemberId', 'createdByName', 'acknowledgedByMemberIds', 'createdAt', 'updatedAt'])
+        && data.id == broadcastId
+        && data.orgId == orgId
+        && isValidString(data.title, 1, 160)
+        && isValidString(data.message, 1, 2000)
+        && data.severity in ['info', 'warning', 'critical']
+        && data.scope in ['org', 'workspaces']
+        && data.workspaceIds is list && data.workspaceIds.size() <= 100
+        && data.active is bool
+        && isValidString(data.createdByMemberId, 1, 128)
+        && isValidString(data.createdByName, 1, 120)
+        && data.acknowledgedByMemberIds is list && data.acknowledgedByMemberIds.size() <= 1000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // -------------------------------------------------------------------------
     // Collection Match Blocks (Exhaustive Coverage)
     // -------------------------------------------------------------------------
@@ -1134,6 +1152,34 @@ service cloud.firestore {
           );
         allow delete: if isValidId(orgId) && isValidId(eventId)
           && (isOrgAdmin(orgId) || hasPerk(orgId, 'manage_events') || hasPerk(orgId, 'manage_shifts'));
+      }
+
+      // Broadcast Alerts (Org/Workspace Announcements & Self-Service Acknowledgments)
+      match /broadcasts/{broadcastId} {
+        allow get: if isValidId(orgId) && isValidId(broadcastId) && hasActiveOrgAccess(orgId);
+        allow list: if hasActiveOrgAccess(orgId) && resource.data.orgId == orgId;
+        allow create: if isValidId(orgId) && isValidId(broadcastId)
+          && isValidBroadcast(incoming(), orgId, broadcastId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (isOrgAdmin(orgId) || hasPerk(orgId, 'manage_channels') || hasPerk(orgId, 'manage_shifts'));
+        allow update: if isValidId(orgId) && isValidId(broadcastId)
+          && isValidBroadcast(incoming(), orgId, broadcastId)
+          && incoming().id == existing().id
+          && incoming().orgId == existing().orgId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (isOrgAdmin(orgId) || hasPerk(orgId, 'manage_channels') || hasPerk(orgId, 'manage_shifts'))
+            || (hasActiveOrgAccess(orgId)
+              && getMemberId(orgId) != ''
+              && incoming().diff(existing()).affectedKeys().hasOnly(['acknowledgedByMemberIds', 'updatedAt'])
+              && incoming().acknowledgedByMemberIds.hasAll(existing().acknowledgedByMemberIds)
+              && incoming().acknowledgedByMemberIds.size() <= existing().acknowledgedByMemberIds.size() + 1
+              && getMemberId(orgId) in incoming().acknowledgedByMemberIds)
+          );
+        allow delete: if isValidId(orgId) && isValidId(broadcastId)
+          && (isOrgAdmin(orgId) || hasPerk(orgId, 'manage_channels') || hasPerk(orgId, 'manage_shifts'));
       }
     }
 

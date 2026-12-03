@@ -36,6 +36,7 @@ import type {
   AttendanceEvent,
   AttendanceSession,
   AuditLog,
+  BroadcastAlert,
   Channel,
   ChatModerationScope,
   ChecklistItem,
@@ -164,6 +165,7 @@ interface CrewOSContextValue {
   kudos: KudoEntry[];
   notifications: NotificationItem[];
   events: WorkforceEvent[];
+  broadcasts: BroadcastAlert[];
   tasks: Task[];
   channels: Channel[];
   resources: WorkstationResource[];
@@ -491,6 +493,17 @@ interface CrewOSContextValue {
   sendEventReminder: (eventId: string) => Promise<number>;
   deleteWorkforceEvent: (eventId: string) => Promise<void>;
 
+  // Live Operational Broadcasts
+  createBroadcast: (params: {
+    title: string;
+    message: string;
+    severity: BroadcastAlert['severity'];
+    scope: BroadcastAlert['scope'];
+    workspaceIds: string[];
+  }) => Promise<void>;
+  acknowledgeBroadcast: (broadcastId: string) => Promise<void>;
+  resolveBroadcast: (broadcastId: string) => Promise<void>;
+
   // Tasks
   createTask: (params: {
     title: string;
@@ -683,6 +696,7 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
   const [kudos, setKudos] = useState<KudoEntry[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [events, setEvents] = useState<WorkforceEvent[]>([]);
+  const [broadcasts, setBroadcasts] = useState<BroadcastAlert[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [channels, setChannels] = useState<Channel[]>([]);
   const [resources, setResources] = useState<WorkstationResource[]>([]);
@@ -1036,6 +1050,25 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!authReady || !user || !verifiedOrgId || !actingMember) {
+      setBroadcasts([]);
+      return;
+    }
+    const q = query(collection(db, `orgs/${verifiedOrgId}/broadcasts`), where('orgId', '==', verifiedOrgId));
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        setBroadcasts(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<BroadcastAlert, 'id'>) })));
+      },
+      (err) => {
+        if (!auth.currentUser) return;
+        console.warn('Broadcasts listener warning:', err.message);
+      },
+    );
+    return () => unsub();
+  }, [authReady, user, verifiedOrgId, actingMember]);
+
+  useEffect(() => {
+    if (!authReady || !user || !verifiedOrgId || !actingMember) {
       setEvents([]);
       return;
     }
@@ -1048,6 +1081,25 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
       (err) => {
         if (!auth.currentUser) return;
         console.warn('Events listener warning:', err.message);
+      },
+    );
+    return () => unsub();
+  }, [authReady, user, verifiedOrgId, actingMember]);
+
+  useEffect(() => {
+    if (!authReady || !user || !verifiedOrgId || !actingMember) {
+      setBroadcasts([]);
+      return;
+    }
+    const q = query(collection(db, `orgs/${verifiedOrgId}/broadcasts`), where('orgId', '==', verifiedOrgId));
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        setBroadcasts(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<BroadcastAlert, 'id'>) })));
+      },
+      (err) => {
+        if (!auth.currentUser) return;
+        console.warn('Broadcasts listener warning:', err.message);
       },
     );
     return () => unsub();
@@ -1080,6 +1132,25 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!authReady || !user || !verifiedOrgId || !actingMember) {
+      setBroadcasts([]);
+      return;
+    }
+    const q = query(collection(db, `orgs/${verifiedOrgId}/broadcasts`), where('orgId', '==', verifiedOrgId));
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        setBroadcasts(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<BroadcastAlert, 'id'>) })));
+      },
+      (err) => {
+        if (!auth.currentUser) return;
+        console.warn('Broadcasts listener warning:', err.message);
+      },
+    );
+    return () => unsub();
+  }, [authReady, user, verifiedOrgId, actingMember]);
+
+  useEffect(() => {
+    if (!authReady || !user || !verifiedOrgId || !actingMember) {
       setEvents([]);
       return;
     }
@@ -1092,6 +1163,25 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
       (err) => {
         if (!auth.currentUser) return;
         console.warn('Events listener warning:', err.message);
+      },
+    );
+    return () => unsub();
+  }, [authReady, user, verifiedOrgId, actingMember]);
+
+  useEffect(() => {
+    if (!authReady || !user || !verifiedOrgId || !actingMember) {
+      setBroadcasts([]);
+      return;
+    }
+    const q = query(collection(db, `orgs/${verifiedOrgId}/broadcasts`), where('orgId', '==', verifiedOrgId));
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        setBroadcasts(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<BroadcastAlert, 'id'>) })));
+      },
+      (err) => {
+        if (!auth.currentUser) return;
+        console.warn('Broadcasts listener warning:', err.message);
       },
     );
     return () => unsub();
@@ -1122,6 +1212,25 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!authReady || !user || !verifiedOrgId || !actingMember) {
+      setBroadcasts([]);
+      return;
+    }
+    const q = query(collection(db, `orgs/${verifiedOrgId}/broadcasts`), where('orgId', '==', verifiedOrgId));
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        setBroadcasts(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<BroadcastAlert, 'id'>) })));
+      },
+      (err) => {
+        if (!auth.currentUser) return;
+        console.warn('Broadcasts listener warning:', err.message);
+      },
+    );
+    return () => unsub();
+  }, [authReady, user, verifiedOrgId, actingMember]);
+
+  useEffect(() => {
+    if (!authReady || !user || !verifiedOrgId || !actingMember) {
       setEvents([]);
       return;
     }
@@ -1134,6 +1243,25 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
       (err) => {
         if (!auth.currentUser) return;
         console.warn('Events listener warning:', err.message);
+      },
+    );
+    return () => unsub();
+  }, [authReady, user, verifiedOrgId, actingMember]);
+
+  useEffect(() => {
+    if (!authReady || !user || !verifiedOrgId || !actingMember) {
+      setBroadcasts([]);
+      return;
+    }
+    const q = query(collection(db, `orgs/${verifiedOrgId}/broadcasts`), where('orgId', '==', verifiedOrgId));
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        setBroadcasts(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<BroadcastAlert, 'id'>) })));
+      },
+      (err) => {
+        if (!auth.currentUser) return;
+        console.warn('Broadcasts listener warning:', err.message);
       },
     );
     return () => unsub();
@@ -4214,6 +4342,73 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
     [activeOrgId, pushToast],
   );
 
+  const createBroadcast = useCallback(
+    async (params: {
+      title: string;
+      message: string;
+      severity: BroadcastAlert['severity'];
+      scope: BroadcastAlert['scope'];
+      workspaceIds: string[];
+    }) => {
+      if (!actingMember || !activeOrgId) return;
+      const id = makeId('bcast');
+      const path = `orgs/${activeOrgId}/broadcasts/${id}`;
+      try {
+        await setDoc(doc(db, path), {
+          id,
+          orgId: activeOrgId,
+          title: params.title.trim().slice(0, 120),
+          message: params.message.trim().slice(0, 500),
+          severity: params.severity,
+          scope: params.scope,
+          workspaceIds: params.scope === 'org' ? [] : params.workspaceIds,
+          active: true,
+          createdByMemberId: actingMember.id,
+          createdByName: actingMember.displayName,
+          acknowledgedByMemberIds: [actingMember.id],
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        pushToast('success', 'Operational broadcast published.');
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, path);
+      }
+    },
+    [actingMember, activeOrgId, pushToast],
+  );
+
+  const acknowledgeBroadcast = useCallback(
+    async (broadcastId: string) => {
+      if (!actingMember || !activeOrgId) return;
+      const b = broadcasts.find((x) => x.id === broadcastId);
+      if (!b || b.acknowledgedByMemberIds.includes(actingMember.id)) return;
+      const path = `orgs/${activeOrgId}/broadcasts/${broadcastId}`;
+      try {
+        await updateDoc(doc(db, path), {
+          acknowledgedByMemberIds: [...b.acknowledgedByMemberIds, actingMember.id],
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, path);
+      }
+    },
+    [actingMember, activeOrgId, broadcasts],
+  );
+
+  const resolveBroadcast = useCallback(
+    async (broadcastId: string) => {
+      if (!activeOrgId) return;
+      const path = `orgs/${activeOrgId}/broadcasts/${broadcastId}`;
+      try {
+        await updateDoc(doc(db, path), { active: false, updatedAt: serverTimestamp() });
+        pushToast('success', 'Broadcast resolved.');
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, path);
+      }
+    },
+    [activeOrgId, pushToast],
+  );
+
   const reportBrokenResource = useCallback(
     async (resourceId: string) => {
       if (!activeOrgId) return;
@@ -4271,6 +4466,7 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
     kudos,
     notifications,
     events,
+    broadcasts,
     tasks,
     channels,
     resources,
@@ -4339,6 +4535,9 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
     checkInWorkforceEvent,
     sendEventReminder,
     deleteWorkforceEvent,
+    createBroadcast,
+    acknowledgeBroadcast,
+    resolveBroadcast,
     createTask,
     updateTaskProgress,
     canModerateChannel,

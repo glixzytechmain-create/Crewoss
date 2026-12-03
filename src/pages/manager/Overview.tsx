@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router'
-import { AlertTriangle, Check, KeyRound, X } from 'lucide-react'
+import { Activity, AlertTriangle, Check, KeyRound, Megaphone, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { StatusDot, Tag } from '@/components/ui/StatusDot'
 import { useCrewOS } from '@/context/CrewOSContext'
@@ -26,7 +26,60 @@ export default function ManagerOverview() {
     reviewAttendanceCorrection,
     decideLeaveRequest,
     updateIncidentStatus,
+    createBroadcast,
+    createNotification,
   } = useCrewOS()
+
+  const [bcastTitle, setBcastTitle] = useState('')
+  const [bcastMsg, setBcastMsg] = useState('')
+  const [bcastSeverity, setBcastSeverity] = useState<'info' | 'warning' | 'critical'>('info')
+  const [bcastScope, setBcastScope] = useState<'org' | 'workspaces'>('org')
+  const [bcastWsId, setBcastWsId] = useState('')
+  const [sendingBcast, setSendingBcast] = useState(false)
+
+  // Beyond PRD: Burnout & Fatigue Radar computed from real shifts, sessions & leave
+  const burnoutSignals = useMemo(() => {
+    const signals: Array<{ memberId: string; name: string; reason: string; severity: 'amber' | 'red' }> = []
+    for (const m of members) {
+      if (m.status !== 'active') continue
+      const myShifts = shifts
+        .filter((s) => s.assignedMemberId === m.id && s.status !== 'cancelled')
+        .sort((a, b) => `${a.date}${a.startTime}`.localeCompare(`${b.date}${b.startTime}`))
+      const recentSessions = attendanceSessions.filter((s) => s.employeeId === m.id)
+      const totalWorkedHours = recentSessions.reduce((acc, s) => {
+        if (!s.clockOutAt) return acc
+        const ms = new Date(s.clockOutAt).getTime() - new Date(s.clockInAt).getTime()
+        return acc + (ms > 0 ? ms / 3_600_000 : 0)
+      }, 0)
+
+      let shortRest = false
+      for (let i = 1; i < myShifts.length; i++) {
+        const prevEnd = new Date(`${myShifts[i - 1].date}T${myShifts[i - 1].endTime}`).getTime()
+        const nextStart = new Date(`${myShifts[i].date}T${myShifts[i].startTime}`).getTime()
+        if (Number.isFinite(prevEnd) && Number.isFinite(nextStart) && nextStart > prevEnd) {
+          const gapHours = (nextStart - prevEnd) / 3_600_000
+          if (gapHours < 10) shortRest = true
+        }
+      }
+
+      if (shortRest) {
+        signals.push({
+          memberId: m.id,
+          name: m.displayName,
+          reason: 'Short rest gap (<10h) between consecutive scheduled shifts',
+          severity: 'red',
+        })
+      } else if (myShifts.length >= 6 || totalWorkedHours >= 44) {
+        signals.push({
+          memberId: m.id,
+          name: m.displayName,
+          reason: `${myShifts.length} shifts scheduled · ${Math.round(totalWorkedHours)}h logged`,
+          severity: 'amber',
+        })
+      }
+    }
+    return signals
+  }, [members, shifts, attendanceSessions])
 
   const openIncidents = useMemo(
     () => incidents.filter((i) => i.status !== 'resolved' && i.status !== 'closed'),
@@ -361,6 +414,132 @@ export default function ManagerOverview() {
                 ))}
               </ul>
             )}
+          </section>
+
+          {/* Beyond PRD: Burnout & Fatigue Radar */}
+          <section className="space-y-3 border border-rule bg-white p-4">
+            <div className="flex items-center justify-between">
+              <h2 className="flex items-center gap-1.5 font-display text-[15px] font-semibold text-ink">
+                <Activity className="size-4 text-orange" />
+                Burnout &amp; Fatigue Radar ({burnoutSignals.length})
+              </h2>
+            </div>
+            {burnoutSignals.length === 0 ? (
+              <p className="text-[13px] text-muted">No rest-gap or overtime fatigue signals detected.</p>
+            ) : (
+              <ul className="space-y-2">
+                {burnoutSignals.slice(0, 4).map((sig) => (
+                  <li key={sig.memberId} className="flex items-center justify-between gap-2 border border-rule bg-paper p-2.5">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="truncate text-[13px] font-medium text-ink">{sig.name}</span>
+                        <Tag tone={sig.severity}>{sig.severity === 'red' ? 'Rest Gap' : 'High Load'}</Tag>
+                      </div>
+                      <div className="text-[11px] text-muted">{sig.reason}</div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void createNotification({
+                          recipientMemberId: sig.memberId,
+                          type: 'shift',
+                          title: 'Schedule wellness check-in',
+                          summary: `${actingMember?.displayName ?? 'Manager'} noticed heavy shift load and recommends reviewing recovery/swap options.`,
+                          linkTo: '/app/schedule',
+                        })
+                        toast.success(`Wellness ping sent to ${sig.name}`)
+                      }}
+                      className="shrink-0 border border-rule bg-white px-2.5 py-1 font-mono text-[10px] uppercase text-ink hover:border-ink"
+                    >
+                      Ping
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          {/* Beyond PRD: Live Operational Broadcast Composer */}
+          <section className="space-y-3 border border-rule bg-white p-4">
+            <h2 className="flex items-center gap-1.5 font-display text-[15px] font-semibold text-ink">
+              <Megaphone className="size-4 text-orange" />
+              Live Operational Broadcast
+            </h2>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault()
+                if (!bcastTitle.trim() || !bcastMsg.trim()) return
+                setSendingBcast(true)
+                await createBroadcast({
+                  title: bcastTitle,
+                  message: bcastMsg,
+                  severity: bcastSeverity,
+                  scope: bcastScope,
+                  workspaceIds: bcastScope === 'workspaces' && bcastWsId ? [bcastWsId] : [],
+                })
+                setBcastTitle('')
+                setBcastMsg('')
+                setSendingBcast(false)
+              }}
+              className="space-y-2"
+            >
+              <input
+                type="text"
+                required
+                value={bcastTitle}
+                onChange={(e) => setBcastTitle(e.target.value)}
+                placeholder="Alert title (e.g. HVAC Maintenance 2–4 PM)"
+                className="min-h-[36px] w-full border border-rule bg-paper px-2.5 text-[12px] text-ink"
+              />
+              <textarea
+                rows={2}
+                required
+                value={bcastMsg}
+                onChange={(e) => setBcastMsg(e.target.value)}
+                placeholder="Operational instructions for crew..."
+                className="w-full border border-rule bg-paper p-2 text-[12px] text-ink"
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <select
+                  value={bcastSeverity}
+                  onChange={(e) => setBcastSeverity(e.target.value as 'info' | 'warning' | 'critical')}
+                  className="min-h-[34px] border border-rule bg-paper px-2 text-[11px] text-ink"
+                >
+                  <option value="info">Info</option>
+                  <option value="warning">Warning</option>
+                  <option value="critical">Critical</option>
+                </select>
+                <select
+                  value={bcastScope}
+                  onChange={(e) => setBcastScope(e.target.value as 'org' | 'workspaces')}
+                  className="min-h-[34px] border border-rule bg-paper px-2 text-[11px] text-ink"
+                >
+                  <option value="org">Entire Org</option>
+                  <option value="workspaces">Single Workspace</option>
+                </select>
+              </div>
+              {bcastScope === 'workspaces' && (
+                <select
+                  value={bcastWsId}
+                  onChange={(e) => setBcastWsId(e.target.value)}
+                  className="min-h-[34px] w-full border border-rule bg-paper px-2 text-[11px] text-ink"
+                >
+                  <option value="">Select workspace…</option>
+                  {workspaces.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <button
+                type="submit"
+                disabled={sendingBcast || !bcastTitle.trim() || !bcastMsg.trim()}
+                className="min-h-[36px] w-full bg-ink font-mono text-[10px] uppercase tracking-[0.08em] text-paper hover:bg-orange disabled:opacity-50"
+              >
+                {sendingBcast ? 'Publishing…' : 'Broadcast Banner'}
+              </button>
+            </form>
           </section>
         </div>
       </div>

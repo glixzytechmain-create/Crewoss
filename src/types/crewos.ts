@@ -633,3 +633,19 @@ export interface WorkforceEvent {
   createdAt?: unknown;
   updatedAt?: unknown;
 }
+
+export interface BroadcastAlert {
+  id: string;
+  orgId: string;
+  title: string;
+  message: string;
+  severity: 'info' | 'warning' | 'critical';
+  scope: 'org' | 'workspaces';
+  workspaceIds: string[];
+  active: boolean;
+  createdByMemberId: string;
+  createdByName: string;
+  acknowledgedByMemberIds: string[];
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
