@@ -257,7 +257,7 @@ service cloud.firestore {
 
     function isValidOrgMember(data, orgId, memberId) {
       return data.keys().hasAll(['id', 'orgId', 'displayName', 'title', 'role', 'status', 'teamIds', 'workspaceIds', 'managerIds', 'annualLeaveBalance', 'sickLeaveBalance', 'personalLeaveBalance', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'orgId', 'userId', 'email', 'whatsappPhone', 'displayName', 'title', 'role', 'status', 'teamIds', 'departmentIds', 'workspaceIds', 'managerIds', 'primaryManagerId', 'permissions', 'perkScope', 'samePerksForAllBranches', 'branchPermissions', 'chatModerationScope', 'chatModerationDepartmentIds', 'attendanceWindowStart', 'attendanceWindowEnd', 'annualLeaveBalance', 'sickLeaveBalance', 'personalLeaveBalance', 'onboardingCompleted', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'orgId', 'userId', 'email', 'whatsappPhone', 'displayName', 'title', 'role', 'status', 'teamIds', 'departmentIds', 'workspaceIds', 'managerIds', 'primaryManagerId', 'permissions', 'perkScope', 'samePerksForAllBranches', 'branchPermissions', 'chatModerationScope', 'chatModerationDepartmentIds', 'attendanceWindowStart', 'attendanceWindowEnd', 'workMode', 'compulsoryPeriodStart', 'compulsoryPeriodEnd', 'halfDayCutoff', 'annualLeaveBalance', 'sickLeaveBalance', 'personalLeaveBalance', 'onboardingCompleted', 'createdBy', 'createdAt', 'updatedAt'])
         && data.id == memberId
         && data.orgId == orgId
         && (!('userId' in data) || isValidString(data.userId, 0, 128))
@@ -280,6 +280,10 @@ service cloud.firestore {
         && (!('chatModerationDepartmentIds' in data) || isValidBoundedList(data.chatModerationDepartmentIds, 30))
         && (!('attendanceWindowStart' in data) || isValidString(data.attendanceWindowStart, 0, 10))
         && (!('attendanceWindowEnd' in data) || isValidString(data.attendanceWindowEnd, 0, 10))
+        && (!('workMode' in data) || data.workMode in ['onsite', 'hybrid', 'remote'])
+        && (!('compulsoryPeriodStart' in data) || isValidString(data.compulsoryPeriodStart, 0, 10))
+        && (!('compulsoryPeriodEnd' in data) || isValidString(data.compulsoryPeriodEnd, 0, 10))
+        && (!('halfDayCutoff' in data) || isValidString(data.halfDayCutoff, 0, 10))
         && (!('onboardingCompleted' in data) || data.onboardingCompleted is bool)
         && (!('createdBy' in data) || isValidString(data.createdBy, 0, 128))
         && data.annualLeaveBalance is number && data.annualLeaveBalance >= -5 && data.annualLeaveBalance <= 120
@@ -396,23 +400,30 @@ service cloud.firestore {
 
     function isValidAttendanceSession(data, orgId, sessionId) {
       return data.keys().hasAll(['id', 'orgId', 'employeeId', 'workspaceId', 'status', 'clockInAt', 'breakMinutes', 'verificationMethod', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'orgId', 'employeeId', 'workspaceId', 'shiftId', 'matchedZoneId', 'status', 'clockInAt', 'clockOutAt', 'breakStartedAt', 'breakMinutes', 'verificationMethod', 'verifiedByManagerId', 'overrideReason', 'distanceMeters', 'accuracyMeters', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'orgId', 'employeeId', 'workspaceId', 'shiftId', 'matchedZoneId', 'status', 'clockInAt', 'clockOutAt', 'breakStartedAt', 'breakMinutes', 'verificationMethod', 'verifiedByManagerId', 'overrideReason', 'distanceMeters', 'accuracyMeters', 'workMode', 'shiftIntent', 'wrapUpNote', 'dayClassification', 'productivityPings', 'reviewedBy', 'reviewNote', 'createdAt', 'updatedAt'])
         && data.id == sessionId
         && data.orgId == orgId
         && isValidString(data.employeeId, 1, 128)
         && isValidString(data.workspaceId, 1, 128)
         && (!('shiftId' in data) || isValidString(data.shiftId, 0, 128))
         && (!('matchedZoneId' in data) || isValidString(data.matchedZoneId, 0, 128))
-        && data.status in ['checked_in', 'on_break', 'checked_out']
+        && data.status in ['checked_in', 'on_break', 'checked_out', 'rejected']
         && isValidString(data.clockInAt, 10, 64)
         && (!('clockOutAt' in data) || isValidString(data.clockOutAt, 0, 64))
         && (!('breakStartedAt' in data) || isValidString(data.breakStartedAt, 0, 64))
         && data.breakMinutes is number && data.breakMinutes >= 0 && data.breakMinutes <= 600
-        && data.verificationMethod in ['managerkey_pin', 'manager_override']
+        && data.verificationMethod in ['managerkey_pin', 'manager_override', 'remote_checkin']
         && (!('verifiedByManagerId' in data) || isValidString(data.verifiedByManagerId, 0, 128))
         && (!('overrideReason' in data) || isValidString(data.overrideReason, 0, 300))
         && (!('distanceMeters' in data) || (data.distanceMeters is number && data.distanceMeters >= 0))
         && (!('accuracyMeters' in data) || (data.accuracyMeters is number && data.accuracyMeters >= 0))
+        && (!('workMode' in data) || data.workMode in ['onsite', 'hybrid', 'remote'])
+        && (!('shiftIntent' in data) || isValidString(data.shiftIntent, 0, 500))
+        && (!('wrapUpNote' in data) || isValidString(data.wrapUpNote, 0, 500))
+        && (!('dayClassification' in data) || data.dayClassification in ['full_day', 'half_day', 'unpresent', 'rejected'])
+        && (!('productivityPings' in data) || isValidBoundedList(data.productivityPings, 3))
+        && (!('reviewedBy' in data) || isValidString(data.reviewedBy, 0, 128))
+        && (!('reviewNote' in data) || isValidString(data.reviewNote, 0, 300))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -425,7 +436,7 @@ service cloud.firestore {
         && (!('sessionId' in data) || isValidString(data.sessionId, 0, 128))
         && isValidString(data.employeeId, 1, 128)
         && isValidString(data.workspaceId, 1, 128)
-        && data.eventType in ['clock_in', 'break_start', 'break_end', 'clock_out', 'geofence_denied', 'pin_failed', 'correction_requested', 'correction_approved', 'correction_rejected', 'manager_override']
+        && data.eventType in ['clock_in', 'break_start', 'break_end', 'clock_out', 'geofence_denied', 'pin_failed', 'correction_requested', 'correction_approved', 'correction_rejected', 'manager_override', 'productivity_ping', 'productivity_ping_answered', 'attendance_rejected']
         && isValidString(data.actorMemberId, 1, 128)
         && (!('reason' in data) || isValidString(data.reason, 0, 300))
         && (!('distanceMeters' in data) || (data.distanceMeters is number && data.distanceMeters >= 0))
@@ -867,7 +878,7 @@ service cloud.firestore {
             (
               isOrgAdmin(orgId)
               && (existing().role != 'owner' || incoming().role == 'owner')
-              && incoming().diff(existing()).affectedKeys().hasOnly(['userId', 'email', 'whatsappPhone', 'displayName', 'title', 'role', 'status', 'teamIds', 'departmentIds', 'workspaceIds', 'managerIds', 'primaryManagerId', 'permissions', 'perkScope', 'samePerksForAllBranches', 'branchPermissions', 'chatModerationScope', 'chatModerationDepartmentIds', 'attendanceWindowStart', 'attendanceWindowEnd', 'annualLeaveBalance', 'sickLeaveBalance', 'personalLeaveBalance', 'updatedAt'])
+              && incoming().diff(existing()).affectedKeys().hasOnly(['userId', 'email', 'whatsappPhone', 'displayName', 'title', 'role', 'status', 'teamIds', 'departmentIds', 'workspaceIds', 'managerIds', 'primaryManagerId', 'permissions', 'perkScope', 'samePerksForAllBranches', 'branchPermissions', 'chatModerationScope', 'chatModerationDepartmentIds', 'attendanceWindowStart', 'attendanceWindowEnd', 'workMode', 'compulsoryPeriodStart', 'compulsoryPeriodEnd', 'halfDayCutoff', 'annualLeaveBalance', 'sickLeaveBalance', 'personalLeaveBalance', 'updatedAt'])
             ) ||
             (
               !isTargetAdminData(existing())
@@ -876,7 +887,7 @@ service cloud.firestore {
                 (hasPerk(orgId, 'manage_roles_and_perks') && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'title', 'role', 'status', 'teamIds', 'departmentIds', 'workspaceIds', 'managerIds', 'primaryManagerId', 'permissions', 'chatModerationScope', 'chatModerationDepartmentIds', 'whatsappPhone', 'updatedAt'])) ||
                 (hasPerk(orgId, 'remove_employees') && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
                 (hasPerk(orgId, 'manage_departments') && incoming().diff(existing()).affectedKeys().hasOnly(['departmentIds', 'updatedAt'])) ||
-                (hasPerk(orgId, 'manage_shifts') && memberId != getMemberId(orgId) && incoming().diff(existing()).affectedKeys().hasOnly(['workspaceIds', 'departmentIds', 'attendanceWindowStart', 'attendanceWindowEnd', 'updatedAt']))
+                (hasPerk(orgId, 'manage_shifts') && memberId != getMemberId(orgId) && incoming().diff(existing()).affectedKeys().hasOnly(['workspaceIds', 'departmentIds', 'attendanceWindowStart', 'attendanceWindowEnd', 'workMode', 'compulsoryPeriodStart', 'compulsoryPeriodEnd', 'halfDayCutoff', 'updatedAt']))
               )
             ) ||
             (hasPerk(orgId, 'approve_leave') && incoming().diff(existing()).affectedKeys().hasOnly(['annualLeaveBalance', 'sickLeaveBalance', 'personalLeaveBalance', 'updatedAt'])) ||
@@ -965,7 +976,9 @@ service cloud.firestore {
         allow create: if isValidId(orgId) && isValidId(sessionId) && isValidAttendanceSession(incoming(), orgId, sessionId) && incoming().createdAt == request.time && incoming().updatedAt == request.time && hasActiveOrgAccess(orgId) && (hasPerk(orgId, 'issue_managerkey_pins') || incoming().employeeId == getMemberId(orgId));
         allow update: if isValidId(orgId) && isValidId(sessionId) && isValidAttendanceSession(incoming(), orgId, sessionId) && incoming().id == existing().id && incoming().orgId == existing().orgId && incoming().employeeId == existing().employeeId && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time && (
           isOrgAdmin(orgId) ||
-          (existing().status != 'checked_out' && hasActiveOrgAccess(orgId) && (hasPerk(orgId, 'issue_managerkey_pins') || existing().employeeId == getMemberId(orgId)) && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'clockOutAt', 'breakStartedAt', 'breakMinutes', 'overrideReason', 'updatedAt']))
+          ((hasPerk(orgId, 'issue_managerkey_pins') || hasPerk(orgId, 'manage_shifts')) && incoming().diff(existing()).affectedKeys().hasOnly(['productivityPings', 'status', 'dayClassification', 'reviewedBy', 'reviewNote', 'overrideReason', 'updatedAt'])) ||
+          (existing().status != 'checked_out' && hasActiveOrgAccess(orgId) && hasPerk(orgId, 'issue_managerkey_pins') && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'clockOutAt', 'breakStartedAt', 'breakMinutes', 'overrideReason', 'updatedAt'])) ||
+          (!(existing().status in ['checked_out', 'rejected']) && hasActiveOrgAccess(orgId) && existing().employeeId == getMemberId(orgId) && incoming().status in ['checked_in', 'on_break', 'checked_out'] && incoming().diff(existing()).affectedKeys().hasOnly(['productivityPings', 'wrapUpNote', 'status', 'clockOutAt', 'breakStartedAt', 'breakMinutes', 'updatedAt']))
         );
         allow delete: if false;
       }

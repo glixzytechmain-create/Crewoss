@@ -198,7 +198,11 @@ export interface OrgMember {
   sickLeaveBalance: number;
   personalLeaveBalance: number;
   onboardingCompleted?: boolean;
+  workMode?: 'onsite' | 'hybrid' | 'remote';
   attendanceWindowStart?: string;
+  compulsoryPeriodStart?: string;
+  compulsoryPeriodEnd?: string;
+  halfDayCutoff?: string;
   attendanceWindowEnd?: string;
   createdBy?: string;
   createdAt?: unknown;
@@ -286,6 +290,16 @@ export interface ManagerKeyRequest {
   updatedAt?: unknown;
 }
 
+export interface ProductivityPing {
+  id: string;
+  sentAt: string;
+  expiresAt: string;
+  sentBy: string;
+  status: 'pending' | 'answered' | 'missed';
+  answeredAt?: string;
+  note?: string;
+}
+
 export interface AttendanceSession {
   id: string;
   orgId: string;
@@ -293,14 +307,21 @@ export interface AttendanceSession {
   workspaceId: string;
   shiftId?: string;
   matchedZoneId?: string;
-  status: 'checked_in' | 'on_break' | 'checked_out';
+  status: 'checked_in' | 'on_break' | 'checked_out' | 'rejected';
   clockInAt: string;
   clockOutAt?: string;
   breakStartedAt?: string;
   breakMinutes: number;
-  verificationMethod: 'managerkey_pin' | 'manager_override';
+  verificationMethod: 'managerkey_pin' | 'manager_override' | 'remote_checkin';
   verifiedByManagerId?: string;
   overrideReason?: string;
+  workMode?: 'onsite' | 'hybrid' | 'remote';
+  shiftIntent?: string;
+  wrapUpNote?: string;
+  dayClassification?: 'full_day' | 'half_day' | 'unpresent' | 'rejected';
+  productivityPings?: ProductivityPing[];
+  reviewedBy?: string;
+  reviewNote?: string;
   distanceMeters?: number;
   accuracyMeters?: number;
   createdAt?: unknown;
@@ -323,7 +344,10 @@ export interface AttendanceEvent {
     | 'correction_requested'
     | 'correction_approved'
     | 'correction_rejected'
-    | 'manager_override';
+    | 'manager_override'
+    | 'productivity_ping'
+    | 'productivity_ping_answered'
+    | 'attendance_rejected';
   actorMemberId: string;
   reason?: string;
   distanceMeters?: number;

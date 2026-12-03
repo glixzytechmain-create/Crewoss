@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  BellRing,
   Check,
   Coffee,
   Delete,
@@ -67,6 +68,7 @@ export default function Attendance() {
     updateManagerKeyRequest,
     createAttendanceSession,
     updateAttendanceSession,
+    answerProductivityPing,
     recordAttendanceEvent,
     createNotification,
   } = useCrewOS()
@@ -127,6 +129,51 @@ export default function Attendance() {
 
   const [correctionReason, setCorrectionReason] = useState('')
   const [correctionSent, setCorrectionSent] = useState(false)
+  const [hybridChoice, setHybridChoice] = useState<'onsite' | 'remote'>('onsite')
+  const [shiftIntent, setShiftIntent] = useState('')
+  const [wrapUpNote, setWrapUpNote] = useState('')
+  const [pingNote, setPingNote] = useState('')
+  const [nowTick, setNowTick] = useState(() => Date.now())
+
+  const memberWorkMode = actingMember?.workMode ?? 'onsite'
+  const effectiveWorkMode: 'onsite' | 'remote' = activeSession
+    ? (activeSession.workMode === 'remote' ? 'remote' : 'onsite')
+    : memberWorkMode === 'remote'
+      ? 'remote'
+      : memberWorkMode === 'hybrid'
+        ? hybridChoice
+        : 'onsite'
+
+  const pendingPing = useMemo(() => {
+    const pings = activeSession?.productivityPings ?? []
+    return pings.find((p) => p.status === 'pending' && new Date(p.expiresAt).getTime() > nowTick)
+  }, [activeSession, nowTick])
+
+  useEffect(() => {
+    if (!pendingPing) return
+    const id = setInterval(() => setNowTick(Date.now()), 1000)
+    return () => clearInterval(id)
+  }, [pendingPing])
+
+  function getWindowStatus(): { allowed: boolean; reason?: string; isHalfDay: boolean } {
+    if (!actingMember) return { allowed: true, isHalfDay: false }
+    const now = new Date()
+    const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
+    const start = actingMember.attendanceWindowStart || ''
+    const end = actingMember.attendanceWindowEnd || ''
+    if (start && end) {
+      const inWindow = start <= end ? hhmm >= start && hhmm <= end : hhmm >= start || hhmm <= end
+      if (!inWindow) {
+        return { allowed: false, reason: `Attendance window restricted: eligible only between ${start} and ${end}.`, isHalfDay: false }
+      }
+    } else if (start && hhmm < start) {
+      return { allowed: false, reason: `Attendance opens at ${start}.`, isHalfDay: false }
+    } else if (end && hhmm > end) {
+      return { allowed: false, reason: `Attendance locked after ${end}. Request a Manager Correction instead.`, isHalfDay: false }
+    }
+    const isHalfDay = Boolean(actingMember.halfDayCutoff && hhmm >= actingMember.halfDayCutoff)
+    return { allowed: true, isHalfDay }
+  }
 
   useEffect(() => {
     if (lockedLeft <= 0) return
@@ -148,14 +195,10 @@ export default function Attendance() {
     if (!actingMember || !activeWorkspace) return
     setError(null)
 
-    if (actingMember.attendanceWindowStart && actingMember.attendanceWindowEnd) {
-      const now = new Date()
-      const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
-      const start = actingMember.attendanceWindowStart
-      const end = actingMember.attendanceWindowEnd
-      const inWindow = start <= end ? hhmm >= start && hhmm <= end : hhmm >= start || hhmm <= end
-      if (!inWindow) {
-        setError(`Attendance window restricted: eligible only between ${start} and ${end}.`)
+    if (intent === 'clock_in') {
+      const win = getWindowStatus()
+      if (!win.allowed) {
+        setError(win.reason ?? 'Outside attendance window.')
         return
       }
     }
@@ -382,6 +425,8 @@ export default function Attendance() {
           breakMinutes: 0,
           verificationMethod: 'managerkey_pin',
           verifiedByManagerId: primaryManager?.id,
+          workMode: 'onsite',
+          dayClassification: getWindowStatus().isHalfDay ? 'half_day' : 'full_day',
           distanceMeters: geoResult?.distanceMeters,
           accuracyMeters: coords.accuracy,
         })
@@ -429,6 +474,94 @@ export default function Attendance() {
       setStep('done')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'PIN verification failed.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handleRemoteCheckInOrOut() {
+    if (!actingMember || !activeWorkspace) return
+    setError(null)
+    if (intent === 'clock_in') {
+      const win = getWindowStatus()
+      if (!win.allowed) {
+        setError(win.reason ?? 'Outside attendance window.')
+        return
+      }
+      if (shiftIntent.trim().length < 5) {
+        setError('Enter your Shift Kickoff Intent (what tasks/goals you are tackling today).')
+        return
+      }
+    } else if (wrapUpNote.trim().length < 5) {
+      setError('Enter a brief Shift Wrap-Up note before clocking out.')
+      return
+    }
+
+    setBusy(true)
+    try {
+      const nowIso = new Date().toISOString()
+      if (intent === 'clock_in') {
+        const win = getWindowStatus()
+        const sessionId = `att_${Date.now().toString(36)}`
+        await createAttendanceSession({
+          id: sessionId,
+          orgId: org?.id ?? actingMember.orgId,
+          employeeId: actingMember.id,
+          workspaceId: activeWorkspace.id,
+          shiftId: todayShift?.id,
+          status: 'checked_in',
+          clockInAt: nowIso,
+          breakMinutes: 0,
+          verificationMethod: 'remote_checkin',
+          workMode: 'remote',
+          shiftIntent: shiftIntent.trim(),
+          dayClassification: win.isHalfDay ? 'half_day' : 'full_day',
+        })
+        await recordAttendanceEvent({
+          sessionId,
+          employeeId: actingMember.id,
+          workspaceId: activeWorkspace.id,
+          eventType: 'clock_in',
+          reason: `Remote kickoff: ${shiftIntent.trim()}`,
+          serverTimestampIso: nowIso,
+        })
+        setLastReceipt({
+          eventId: sessionId.slice(0, 8).toUpperCase(),
+          site: `${activeWorkspace.name} (Remote)`,
+          issuer: 'Remote Kickoff',
+          distance: 'Remote',
+          timestamp: formatClock(nowIso),
+          intent: 'clock_in',
+        })
+        setShiftIntent('')
+        setStep('done')
+      } else if (activeSession) {
+        await updateAttendanceSession(activeSession.id, {
+          status: 'checked_out',
+          clockOutAt: nowIso,
+          wrapUpNote: wrapUpNote.trim(),
+        })
+        await recordAttendanceEvent({
+          sessionId: activeSession.id,
+          employeeId: actingMember.id,
+          workspaceId: activeWorkspace.id,
+          eventType: 'clock_out',
+          reason: `Remote wrap-up: ${wrapUpNote.trim()}`,
+          serverTimestampIso: nowIso,
+        })
+        setLastReceipt({
+          eventId: activeSession.id.slice(0, 8).toUpperCase(),
+          site: `${activeWorkspace.name} (Remote)`,
+          issuer: 'Remote Wrap-Up',
+          distance: 'Remote',
+          timestamp: formatClock(nowIso),
+          intent: 'clock_out',
+        })
+        setWrapUpNote('')
+        setStep('done')
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Remote check-in failed.')
     } finally {
       setBusy(false)
     }
@@ -514,6 +647,52 @@ export default function Attendance() {
           </Tag>
         }
       />
+
+      {activeSession && pendingPing && (
+        <div className="border-2 border-orange bg-orange/10 p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-[13px] font-semibold text-ink">
+              <BellRing className="size-4 text-orange animate-bounce" />
+              Manager Productivity Check ({(activeSession.productivityPings?.length ?? 1)}/3)
+            </div>
+            <span className="font-mono text-[12px] font-bold text-orange">
+              {(() => {
+                const secs = Math.max(0, Math.floor((new Date(pendingPing.expiresAt).getTime() - nowTick) / 1000))
+                return `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')} left`
+              })()}
+            </span>
+          </div>
+          <p className="text-[12px] text-ink-2">
+            Confirm you are actively working before the 5-minute timer expires to avoid being flagged as unpresent.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <input
+              type="text"
+              value={pingNote}
+              onChange={(e) => setPingNote(e.target.value)}
+              placeholder="Optional quick update (e.g. Finishing bay prep)…"
+              className="min-h-[38px] flex-1 min-w-[200px] border border-rule bg-paper px-3 text-[12px] text-ink"
+            />
+            <button
+              type="button"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true)
+                try {
+                  const res = await answerProductivityPing(activeSession.id, pendingPing.id, pingNote)
+                  if (res.ok) setPingNote('')
+                  else setError(res.error ?? 'Ping expired')
+                } finally {
+                  setBusy(false)
+                }
+              }}
+              className="min-h-[38px] bg-ink px-4 font-mono text-[10px] uppercase tracking-[0.08em] text-paper hover:bg-green disabled:opacity-50"
+            >
+              Confirm I&apos;m Working
+            </button>
+          </div>
+        </div>
+      )}
 
       {activeSession && step === 'location' && (
         <div className="flex flex-wrap items-center justify-between gap-3 border border-green/30 bg-green/5 px-4 py-3">
@@ -605,10 +784,109 @@ export default function Attendance() {
 
             {step === 'location' && (
               <div className="mt-5">
-                <div className="flex items-center justify-between">
-                  <span className="mono-label">Step 01 · Verify geofence</span>
-                  <span className="font-mono text-[10px] text-muted">read once · server-verified</span>
-                </div>
+                {!activeSession && memberWorkMode === 'hybrid' && (
+                  <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border border-rule bg-paper-2 px-3 py-2">
+                    <span className="mono-label">Hybrid Mode · Today&apos;s Location</span>
+                    <div className="inline-flex border border-rule bg-paper">
+                      <button
+                        type="button"
+                        onClick={() => setHybridChoice('onsite')}
+                        className={cn(
+                          'px-3 py-1 font-mono text-[10px] uppercase',
+                          hybridChoice === 'onsite' ? 'bg-ink text-paper' : 'text-muted hover:text-ink',
+                        )}
+                      >
+                        On-Site (Geofence)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setHybridChoice('remote')}
+                        className={cn(
+                          'border-l border-rule px-3 py-1 font-mono text-[10px] uppercase',
+                          hybridChoice === 'remote' ? 'bg-ink text-paper' : 'text-muted hover:text-ink',
+                        )}
+                      >
+                        Remote (WFH)
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {effectiveWorkMode === 'remote' ? (
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between">
+                      <span className="mono-label">
+                        {intent === 'clock_in' ? 'Remote Shift Kickoff' : 'Remote Shift Wrap-Up'}
+                      </span>
+                      <span className="font-mono text-[10px] text-green">No Geofence Required</span>
+                    </div>
+
+                    {intent === 'clock_in' ? (
+                      <div className="space-y-2 border border-rule bg-paper-2 p-3">
+                        <label className="mono-label block" htmlFor="remote-intent">
+                          What are your 1–3 focus goals for this shift?
+                        </label>
+                        <textarea
+                          id="remote-intent"
+                          rows={3}
+                          value={shiftIntent}
+                          onChange={(e) => setShiftIntent(e.target.value)}
+                          placeholder="e.g. 1) Complete Q4 onboarding audit, 2) Clear 12 support tickets…"
+                          className="w-full border border-rule bg-paper p-2.5 text-[13px] text-ink"
+                        />
+                        {actingMember?.halfDayCutoff && (
+                          <div className="font-mono text-[10px] text-muted">
+                            Half-day cutoff: {actingMember.halfDayCutoff}
+                            {actingMember.compulsoryPeriodStart && actingMember.compulsoryPeriodEnd
+                              ? ` · Core hours: ${actingMember.compulsoryPeriodStart}–${actingMember.compulsoryPeriodEnd}`
+                              : ''}
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="space-y-2 border border-rule bg-paper-2 p-3">
+                        {activeSession?.shiftIntent && (
+                          <div className="border-b border-rule pb-2 text-[12px] text-muted">
+                            <span className="mono-label">Kickoff Goal:</span> {activeSession.shiftIntent}
+                          </div>
+                        )}
+                        <label className="mono-label block" htmlFor="remote-wrapup">
+                          Shift Wrap-Up Proof (completed work / links / blockers)
+                        </label>
+                        <textarea
+                          id="remote-wrapup"
+                          rows={3}
+                          value={wrapUpNote}
+                          onChange={(e) => setWrapUpNote(e.target.value)}
+                          placeholder="Summarize what you completed this shift before clocking out…"
+                          className="w-full border border-rule bg-paper p-2.5 text-[13px] text-ink"
+                        />
+                      </div>
+                    )}
+
+                    {error && (
+                      <p className="border border-red/30 bg-red/5 px-3 py-2 text-[12px] text-red">{error}</p>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={busy || !activeWorkspace}
+                      onClick={() => void handleRemoteCheckInOrOut()}
+                      className="inline-flex h-11 w-full items-center justify-center gap-2 bg-ink text-sm font-medium text-paper transition-colors hover:bg-orange disabled:opacity-50"
+                    >
+                      {busy
+                        ? 'Submitting…'
+                        : intent === 'clock_in'
+                          ? 'Submit Kickoff & Clock In (Remote)'
+                          : 'Submit Wrap-Up & Clock Out'}
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex items-center justify-between">
+                      <span className="mono-label">Step 01 · Verify geofence</span>
+                      <span className="font-mono text-[10px] text-muted">read once · server-verified</span>
+                    </div>
                 <div className="mt-2.5">
                   <GeofenceMapView
                     workspaceName={activeWorkspace?.name ?? 'Workspace'}
@@ -649,22 +927,24 @@ export default function Attendance() {
                   <p className="mt-3 border border-red/30 bg-red/5 px-3 py-2 text-[12px] text-red">{error}</p>
                 )}
 
-                <button
-                  type="button"
-                  disabled={busy || !activeWorkspace}
-                  onClick={() => void handleVerifyLocationAndRequestKey()}
-                  className="mt-4 inline-flex h-11 w-full items-center justify-center gap-2 bg-ink text-sm font-medium text-paper transition-colors hover:bg-orange disabled:opacity-50"
-                >
-                  {busy ? (
-                    <>
-                      <RefreshCw className="size-4 animate-spin" /> Checking GPS &amp; requesting ManagerKey…
-                    </>
-                  ) : (
-                    <>
-                      Verify GPS &amp; request ManagerKey <ArrowRight className="size-4" />
-                    </>
-                  )}
-                </button>
+                    <button
+                      type="button"
+                      disabled={busy || !activeWorkspace}
+                      onClick={() => void handleVerifyLocationAndRequestKey()}
+                      className="mt-4 inline-flex h-11 w-full items-center justify-center gap-2 bg-ink text-sm font-medium text-paper transition-colors hover:bg-orange disabled:opacity-50"
+                    >
+                      {busy ? (
+                        <>
+                          <RefreshCw className="size-4 animate-spin" /> Checking GPS &amp; requesting ManagerKey…
+                        </>
+                      ) : (
+                        <>
+                          Verify GPS &amp; request ManagerKey <ArrowRight className="size-4" />
+                        </>
+                      )}
+                    </button>
+                  </>
+                )}
               </div>
             )}
 

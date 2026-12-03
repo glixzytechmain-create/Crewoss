@@ -4,6 +4,7 @@ import { BookmarkPlus, Check, Copy, Link2, Plus, Shield, Trash2, UserMinus, User
 import { toast } from 'sonner'
 import { PageHeader, SectionCard } from '@/components/ui/PageHeader'
 import { Tag } from '@/components/ui/StatusDot'
+import { TimePicker24 } from '@/components/ui/TimePicker24'
 import { useCrewOS } from '@/context/CrewOSContext'
 import {
   DEFAULT_MANAGER_PERKS,
@@ -398,6 +399,7 @@ export default function AdminPeople() {
   const [whatsappPhone, setWhatsappPhone] = useState('')
   const [title, setTitle] = useState('Crew Member')
   const [enrollRole, setEnrollRole] = useState<Exclude<OrgRole, 'owner'>>('employee')
+  const [enrollWorkMode, setEnrollWorkMode] = useState<'onsite' | 'hybrid' | 'remote'>('onsite')
   const [enrollWsIds, setEnrollWsIds] = useState<string[]>([])
   const [enrollDeptIds, setEnrollDeptIds] = useState<string[]>([])
   const [selectedPerks, setSelectedPerks] = useState<MemberPermission[]>([])
@@ -441,6 +443,7 @@ export default function AdminPeople() {
         whatsappPhone: whatsappPhone.trim(),
         title: title.trim() || 'Crew Member',
         role: enrollRole,
+        workMode: enrollWorkMode,
         workspaceIds: effectiveEnrollWsIds,
         departmentIds: enrollDeptIds,
         permissions: selectedPerks,
@@ -675,6 +678,15 @@ export default function AdminPeople() {
                 placeholder="WhatsApp / Phone"
                 className="min-h-[40px] border border-rule bg-paper px-3 text-[13px] text-ink"
               />
+              <select
+                value={enrollWorkMode}
+                onChange={(e) => setEnrollWorkMode(e.target.value as 'onsite' | 'hybrid' | 'remote')}
+                className="min-h-[40px] border border-rule bg-paper px-3 text-[13px] text-ink"
+              >
+                <option value="onsite">Work Mode · On-Site (Geofence)</option>
+                <option value="hybrid">Work Mode · Hybrid</option>
+                <option value="remote">Work Mode · Remote (Kickoff + Wrap-Up)</option>
+              </select>
               <select
                 value={chatModScope}
                 onChange={(e) => setChatModScope(e.target.value as ChatModerationScope | '')}
@@ -928,31 +940,27 @@ export default function AdminPeople() {
               )}
             </div>
 
-            {/* Attendance Window + Chat Moderation */}
-            <div className="grid gap-3 sm:grid-cols-3">
+            {/* Work Mode + Chat Moderation */}
+            <div className="grid gap-3 sm:grid-cols-2">
               <div>
-                <label className="mono-label mb-1 block" htmlFor="edit-win-start">
-                  Attendance eligible from
+                <label className="mono-label mb-1 block" htmlFor="edit-work-mode">
+                  Work Mode
                 </label>
-                <input
-                  id="edit-win-start"
-                  type="time"
-                  value={editingMember.attendanceWindowStart ?? ''}
-                  onChange={(e) => setEditingMember({ ...editingMember, attendanceWindowStart: e.target.value })}
-                  className="min-h-[38px] w-full border border-rule bg-paper px-3 text-[13px] text-ink"
-                />
-              </div>
-              <div>
-                <label className="mono-label mb-1 block" htmlFor="edit-win-end">
-                  Attendance eligible until
-                </label>
-                <input
-                  id="edit-win-end"
-                  type="time"
-                  value={editingMember.attendanceWindowEnd ?? ''}
-                  onChange={(e) => setEditingMember({ ...editingMember, attendanceWindowEnd: e.target.value })}
-                  className="min-h-[38px] w-full border border-rule bg-paper px-3 text-[13px] text-ink"
-                />
+                <select
+                  id="edit-work-mode"
+                  value={editingMember.workMode ?? 'onsite'}
+                  onChange={(e) =>
+                    setEditingMember({
+                      ...editingMember,
+                      workMode: e.target.value as 'onsite' | 'hybrid' | 'remote',
+                    })
+                  }
+                  className="min-h-[38px] w-full border border-rule bg-paper px-3 text-[12px] text-ink"
+                >
+                  <option value="onsite">On-Site (Strict Geofence + ManagerKey)</option>
+                  <option value="hybrid">Hybrid (On-Site or Remote Check-in)</option>
+                  <option value="remote">Remote (No Geofence · Shift Kickoff &amp; Wrap-Up)</option>
+                </select>
               </div>
               <div>
                 <label className="mono-label mb-1 block" htmlFor="edit-chat-mod">
@@ -974,6 +982,48 @@ export default function AdminPeople() {
                   <option value="entire_workspace">Entire Workspace</option>
                   <option value="custom_departments">Custom Departments</option>
                 </select>
+              </div>
+            </div>
+
+            {/* Attendance Policy Time Controls */}
+            <div className="border border-rule bg-paper-2 p-3 space-y-2.5">
+              <div className="mono-label">Attendance Policy Time Controls (24h)</div>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                <TimePicker24
+                  id="edit-win-start"
+                  label="Eligible From"
+                  hint="Earliest clock-in"
+                  value={editingMember.attendanceWindowStart ?? ''}
+                  onChange={(v) => setEditingMember({ ...editingMember, attendanceWindowStart: v })}
+                />
+                <TimePicker24
+                  id="edit-core-start"
+                  label="Compulsory Start"
+                  hint="Core presence starts"
+                  value={editingMember.compulsoryPeriodStart ?? ''}
+                  onChange={(v) => setEditingMember({ ...editingMember, compulsoryPeriodStart: v })}
+                />
+                <TimePicker24
+                  id="edit-core-end"
+                  label="Compulsory End"
+                  hint="Core presence ends"
+                  value={editingMember.compulsoryPeriodEnd ?? ''}
+                  onChange={(v) => setEditingMember({ ...editingMember, compulsoryPeriodEnd: v })}
+                />
+                <TimePicker24
+                  id="edit-half-day"
+                  label="Half-Day Starts At"
+                  hint="Clock-in ≥ this = Half Day"
+                  value={editingMember.halfDayCutoff ?? ''}
+                  onChange={(v) => setEditingMember({ ...editingMember, halfDayCutoff: v })}
+                />
+                <TimePicker24
+                  id="edit-win-end"
+                  label="Lock / Cutoff"
+                  hint="Blocked after this time"
+                  value={editingMember.attendanceWindowEnd ?? ''}
+                  onChange={(v) => setEditingMember({ ...editingMember, attendanceWindowEnd: v })}
+                />
               </div>
             </div>
 
@@ -1013,7 +1063,11 @@ export default function AdminPeople() {
                       ...(editingMember.role !== 'owner' ? { role: editingMember.role } : {}),
                       workspaceIds: editingMember.workspaceIds,
                       departmentIds: editingMember.departmentIds,
+                      workMode: editingMember.workMode ?? 'onsite',
                       attendanceWindowStart: editingMember.attendanceWindowStart ?? '',
+                      compulsoryPeriodStart: editingMember.compulsoryPeriodStart ?? '',
+                      compulsoryPeriodEnd: editingMember.compulsoryPeriodEnd ?? '',
+                      halfDayCutoff: editingMember.halfDayCutoff ?? '',
                       attendanceWindowEnd: editingMember.attendanceWindowEnd ?? '',
                       permissions: editingMember.permissions,
                       perkScope: editingMember.perkScope ?? 'org',

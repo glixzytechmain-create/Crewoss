@@ -274,6 +274,7 @@ interface CrewOSContextValue {
     whatsappPhone: string;
     title: string;
     role?: Exclude<OrgRole, 'owner'>;
+    workMode?: 'onsite' | 'hybrid' | 'remote';
     workspaceIds: string[];
     departmentIds: string[];
     permissions: MemberPermission[];
@@ -306,7 +307,11 @@ interface CrewOSContextValue {
         | 'chatModerationDepartmentIds'
         | 'title'
         | 'whatsappPhone'
+        | 'workMode'
         | 'attendanceWindowStart'
+        | 'compulsoryPeriodStart'
+        | 'compulsoryPeriodEnd'
+        | 'halfDayCutoff'
         | 'attendanceWindowEnd'
       >
     >
@@ -360,8 +365,29 @@ interface CrewOSContextValue {
   createAttendanceSession: (session: Omit<AttendanceSession, 'createdAt' | 'updatedAt'>) => Promise<void>;
   updateAttendanceSession: (
     sessionId: string,
-    patch: Partial<Pick<AttendanceSession, 'status' | 'clockOutAt' | 'breakStartedAt' | 'breakMinutes' | 'overrideReason'>>
+    patch: Partial<
+      Pick<
+        AttendanceSession,
+        | 'status'
+        | 'clockOutAt'
+        | 'breakStartedAt'
+        | 'breakMinutes'
+        | 'overrideReason'
+        | 'wrapUpNote'
+        | 'dayClassification'
+        | 'productivityPings'
+        | 'reviewedBy'
+        | 'reviewNote'
+      >
+    >
   ) => Promise<void>;
+  sendProductivityPing: (sessionId: string) => Promise<{ ok: boolean; error?: string }>;
+  answerProductivityPing: (sessionId: string, pingId: string, note?: string) => Promise<{ ok: boolean; error?: string }>;
+  rejectAttendanceSession: (
+    sessionId: string,
+    classification: 'unpresent' | 'rejected',
+    reason: string
+  ) => Promise<{ ok: boolean; error?: string }>;
   reviewAttendanceCorrection: (params: {
     correctionEventId: string;
     decision: 'approved' | 'rejected';
@@ -2238,6 +2264,7 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
       whatsappPhone: string;
       title: string;
       role?: Exclude<OrgRole, 'owner'>;
+      workMode?: 'onsite' | 'hybrid' | 'remote';
       workspaceIds: string[];
       departmentIds: string[];
       permissions: MemberPermission[];
@@ -2337,6 +2364,7 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
           managerIds: params.primaryManagerId ? [params.primaryManagerId] : [],
           primaryManagerId: params.primaryManagerId || '',
           permissions: allowedPermissions,
+          ...(params.workMode ? { workMode: params.workMode } : {}),
           ...(params.perkScope ? { perkScope: params.perkScope } : {}),
           ...(params.samePerksForAllBranches !== undefined
             ? { samePerksForAllBranches: params.samePerksForAllBranches }
@@ -2435,7 +2463,11 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
           | 'chatModerationDepartmentIds'
           | 'title'
           | 'whatsappPhone'
+          | 'workMode'
           | 'attendanceWindowStart'
+          | 'compulsoryPeriodStart'
+          | 'compulsoryPeriodEnd'
+          | 'halfDayCutoff'
           | 'attendanceWindowEnd'
         >
       >
@@ -2847,7 +2879,21 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
   const updateAttendanceSession = useCallback(
     async (
       sessionId: string,
-      patch: Partial<Pick<AttendanceSession, 'status' | 'clockOutAt' | 'breakStartedAt' | 'breakMinutes' | 'overrideReason'>>
+      patch: Partial<
+        Pick<
+          AttendanceSession,
+          | 'status'
+          | 'clockOutAt'
+          | 'breakStartedAt'
+          | 'breakMinutes'
+          | 'overrideReason'
+          | 'wrapUpNote'
+          | 'dayClassification'
+          | 'productivityPings'
+          | 'reviewedBy'
+          | 'reviewNote'
+        >
+      >
     ) => {
       if (!activeOrgId) return;
       const path = `orgs/${activeOrgId}/attendanceSessions/${sessionId}`;
@@ -2861,6 +2907,159 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
       }
     },
     [activeOrgId]
+  );
+
+  const sendProductivityPing = useCallback(
+    async (sessionId: string): Promise<{ ok: boolean; error?: string }> => {
+      if (!activeOrgId || !actingMember) {
+        return { ok: false, error: 'No active organization session.' };
+      }
+      if (!isAdmin && !hasPerk('issue_managerkey_pins') && !hasPerk('manage_shifts')) {
+        return { ok: false, error: 'You do not have permission to send productivity pings.' };
+      }
+      const sess = attendanceSessions.find((s) => s.id === sessionId);
+      if (!sess || (sess.status !== 'checked_in' && sess.status !== 'on_break')) {
+        return { ok: false, error: 'Employee is not currently on an active shift.' };
+      }
+      const existing = sess.productivityPings ?? [];
+      if (existing.length >= 3) {
+        return { ok: false, error: 'Maximum of 3 productivity pings already sent for this shift.' };
+      }
+      const now = Date.now();
+      const ping = {
+        id: makeId('ping'),
+        sentAt: new Date(now).toISOString(),
+        expiresAt: new Date(now + 5 * 60 * 1000).toISOString(),
+        sentBy: actingMember.id,
+        status: 'pending' as const,
+      };
+      const updatedPings = existing.map((p) =>
+        p.status === 'pending' && new Date(p.expiresAt).getTime() <= now ? { ...p, status: 'missed' as const } : p
+      );
+      updatedPings.push(ping);
+
+      await updateDoc(doc(db, `orgs/${activeOrgId}/attendanceSessions/${sessionId}`), {
+        productivityPings: updatedPings,
+        updatedAt: serverTimestamp(),
+      });
+      await setDoc(doc(db, `orgs/${activeOrgId}/attendanceEvents/${makeId('att')}`), {
+        orgId: activeOrgId,
+        sessionId,
+        employeeId: sess.employeeId,
+        workspaceId: sess.workspaceId,
+        eventType: 'productivity_ping',
+        actorMemberId: actingMember.id,
+        reason: `Productivity check #${updatedPings.length} (5 min window)`,
+        serverTimestampIso: new Date(now).toISOString(),
+        createdAt: serverTimestamp(),
+      });
+      await setDoc(doc(db, `orgs/${activeOrgId}/notifications/${makeId('notif')}`), {
+        orgId: activeOrgId,
+        recipientMemberId: sess.employeeId,
+        category: 'attendance',
+        title: 'Productivity Check (5 min)',
+        body: `${actingMember.displayName} sent ping #${updatedPings.length}/3. Confirm you are working within 5 minutes.`,
+        read: false,
+        actionHref: '/employee/attendance',
+        createdAt: serverTimestamp(),
+      });
+      return { ok: true };
+    },
+    [activeOrgId, actingMember, attendanceSessions, hasPerk, isAdmin]
+  );
+
+  const answerProductivityPing = useCallback(
+    async (sessionId: string, pingId: string, note?: string): Promise<{ ok: boolean; error?: string }> => {
+      if (!activeOrgId || !actingMember) {
+        return { ok: false, error: 'No active organization session.' };
+      }
+      const sess = attendanceSessions.find((s) => s.id === sessionId);
+      if (!sess) return { ok: false, error: 'Session not found.' };
+      const now = Date.now();
+      const target = (sess.productivityPings ?? []).find((p) => p.id === pingId);
+      if (!target) return { ok: false, error: 'Ping not found.' };
+      const expired = new Date(target.expiresAt).getTime() < now;
+      const nextStatus = expired ? ('missed' as const) : ('answered' as const);
+      const updated = (sess.productivityPings ?? []).map((p) =>
+        p.id === pingId
+          ? {
+              ...p,
+              status: nextStatus,
+              answeredAt: new Date(now).toISOString(),
+              ...(note?.trim() ? { note: note.trim().slice(0, 200) } : {}),
+            }
+          : p
+      );
+      await updateDoc(doc(db, `orgs/${activeOrgId}/attendanceSessions/${sessionId}`), {
+        productivityPings: updated,
+        updatedAt: serverTimestamp(),
+      });
+      await setDoc(doc(db, `orgs/${activeOrgId}/attendanceEvents/${makeId('att')}`), {
+        orgId: activeOrgId,
+        sessionId,
+        employeeId: sess.employeeId,
+        workspaceId: sess.workspaceId,
+        eventType: 'productivity_ping_answered',
+        actorMemberId: actingMember.id,
+        reason: expired ? 'Responded after 5-min window (marked missed)' : note?.trim() || 'Confirmed active on shift',
+        serverTimestampIso: new Date(now).toISOString(),
+        createdAt: serverTimestamp(),
+      });
+      if (expired) {
+        return { ok: false, error: '5-minute window expired — flagged for manager review.' };
+      }
+      return { ok: true };
+    },
+    [activeOrgId, actingMember, attendanceSessions]
+  );
+
+  const rejectAttendanceSession = useCallback(
+    async (
+      sessionId: string,
+      classification: 'unpresent' | 'rejected',
+      reason: string
+    ): Promise<{ ok: boolean; error?: string }> => {
+      if (!activeOrgId || !actingMember) {
+        return { ok: false, error: 'No active organization session.' };
+      }
+      if (!isAdmin && !hasPerk('issue_managerkey_pins') && !hasPerk('manage_shifts')) {
+        return { ok: false, error: 'You do not have permission to reject attendance.' };
+      }
+      const sess = attendanceSessions.find((s) => s.id === sessionId);
+      if (!sess) return { ok: false, error: 'Attendance session not found.' };
+      const nowIso = new Date().toISOString();
+      await updateDoc(doc(db, `orgs/${activeOrgId}/attendanceSessions/${sessionId}`), {
+        status: 'rejected',
+        dayClassification: classification,
+        clockOutAt: sess.clockOutAt ?? nowIso,
+        reviewedBy: actingMember.id,
+        reviewNote: reason.trim().slice(0, 300) || `Marked ${classification} by ${actingMember.displayName}`,
+        updatedAt: serverTimestamp(),
+      });
+      await setDoc(doc(db, `orgs/${activeOrgId}/attendanceEvents/${makeId('att')}`), {
+        orgId: activeOrgId,
+        sessionId,
+        employeeId: sess.employeeId,
+        workspaceId: sess.workspaceId,
+        eventType: 'attendance_rejected',
+        actorMemberId: actingMember.id,
+        reason: reason.trim().slice(0, 300) || `Marked ${classification}`,
+        serverTimestampIso: nowIso,
+        createdAt: serverTimestamp(),
+      });
+      await setDoc(doc(db, `orgs/${activeOrgId}/notifications/${makeId('notif')}`), {
+        orgId: activeOrgId,
+        recipientMemberId: sess.employeeId,
+        category: 'attendance',
+        title: `Attendance ${classification === 'unpresent' ? 'Marked Unpresent' : 'Rejected'}`,
+        body: reason.trim() || `${actingMember.displayName} rejected your attendance session.`,
+        read: false,
+        actionHref: '/employee/attendance',
+        createdAt: serverTimestamp(),
+      });
+      return { ok: true };
+    },
+    [activeOrgId, actingMember, attendanceSessions, hasPerk, isAdmin]
   );
 
   // CORE-01: Employee self-onboarding completion (private emergency contact + checklist flag)
@@ -4692,6 +4891,9 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
     updateManagerKeyRequest,
     createAttendanceSession,
     updateAttendanceSession,
+    sendProductivityPing,
+    answerProductivityPing,
+    rejectAttendanceSession,
     reviewAttendanceCorrection,
     manualAttendanceOverride,
     submitLeaveRequest,

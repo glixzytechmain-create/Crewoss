@@ -1,7 +1,9 @@
 import { useMemo, useState } from 'react'
-import { Award, Check, HeartHandshake, MapPin, Smile, X } from 'lucide-react'
+import { Award, BellRing, Check, HeartHandshake, MapPin, ShieldX, Smile, X } from 'lucide-react'
+import { toast } from 'sonner'
 import { PageHeader, SectionCard, Stat } from '@/components/ui/PageHeader'
 import { StatusDot, Tag } from '@/components/ui/StatusDot'
+import { TimePicker24 } from '@/components/ui/TimePicker24'
 import { useCrewOS } from '@/context/CrewOSContext'
 import { cn } from '@/lib/utils'
 
@@ -39,6 +41,8 @@ export default function Team() {
     kudos,
     verifySkill,
     updateMemberAssignments,
+    sendProductivityPing,
+    rejectAttendanceSession,
   } = useCrewOS()
   const [siteFilter, setSiteFilter] = useState<string>('all')
   const [tab, setTab] = useState<'directory' | 'culture'>('directory')
@@ -46,10 +50,14 @@ export default function Team() {
   const [editWsIds, setEditWsIds] = useState<string[]>([])
   const [editDeptIds, setEditDeptIds] = useState<string[]>([])
   const [editWinStart, setEditWinStart] = useState('')
+  const [editCoreStart, setEditCoreStart] = useState('')
+  const [editCoreEnd, setEditCoreEnd] = useState('')
+  const [editHalfDay, setEditHalfDay] = useState('')
   const [editWinEnd, setEditWinEnd] = useState('')
   const [savingAccess, setSavingAccess] = useState(false)
 
   const canManageAttendanceAccess = isAdmin || hasPerk('manage_shifts')
+  const canVerifyOrPing = isAdmin || hasPerk('issue_managerkey_pins') || hasPerk('manage_shifts')
 
   const memberMap = useMemo(() => new Map(members.map((m) => [m.id, m])), [members])
   const pendingSkills = useMemo(() => skills.filter((s) => s.status === 'self_reported'), [skills])
@@ -178,7 +186,15 @@ export default function Team() {
         <table className="w-full min-w-[620px] text-left">
           <thead>
             <tr className="border-b border-rule bg-paper-2">
-              {['Name', 'Role', 'Eligible Sites & Window', 'Today Shift', 'Status', 'In', ...(canManageAttendanceAccess ? ['Access'] : [])].map((h) => (
+              {[
+                'Name',
+                'Role',
+                'Eligible Sites & Window',
+                'Today Shift',
+                'Status',
+                'In / Pings',
+                ...(canManageAttendanceAccess || canVerifyOrPing ? ['Actions'] : []),
+              ].map((h) => (
                 <th key={h} className="px-3 py-2 font-mono text-[9px] uppercase tracking-[0.1em] text-muted">
                   {h}
                 </th>
@@ -240,27 +256,87 @@ export default function Team() {
                     </span>
                   </td>
                   <td className="px-3 py-2.5 font-mono text-[10px] text-muted">
-                    {sess ? formatClock(sess.clockInAt) : '—'}
+                    <div>{sess ? formatClock(sess.clockInAt) : '—'}</div>
+                    {sess && (sess.productivityPings?.length ?? 0) > 0 && (
+                      <div className="mt-0.5 flex flex-wrap gap-1">
+                        {sess.productivityPings!.map((p, idx) => {
+                          const expired = p.status === 'pending' && new Date(p.expiresAt).getTime() <= Date.now()
+                          const effectiveStatus = expired ? 'missed' : p.status
+                          return (
+                            <span
+                              key={p.id}
+                              className={cn(
+                                'px-1 py-0.5 text-[9px] uppercase',
+                                effectiveStatus === 'answered'
+                                  ? 'bg-green/10 text-green'
+                                  : effectiveStatus === 'missed'
+                                    ? 'bg-red/10 text-red font-semibold'
+                                    : 'bg-orange/15 text-orange',
+                              )}
+                            >
+                              #{idx + 1} {effectiveStatus}
+                            </span>
+                          )
+                        })}
+                      </div>
+                    )}
                   </td>
-                  {canManageAttendanceAccess && (
+                  {(canManageAttendanceAccess || canVerifyOrPing) && (
                     <td className="px-3 py-2.5">
-                      {m.id !== actingMember?.id && m.role !== 'owner' && m.role !== 'admin' ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingId(m.id)
-                            setEditWsIds(m.workspaceIds)
-                            setEditDeptIds(m.departmentIds)
-                            setEditWinStart(m.attendanceWindowStart ?? '')
-                            setEditWinEnd(m.attendanceWindowEnd ?? '')
-                          }}
-                          className="inline-flex items-center gap-1 border border-rule bg-paper px-2 py-1 font-mono text-[9px] uppercase text-ink hover:border-ink"
-                        >
-                          <MapPin className="size-3" /> Edit
-                        </button>
-                      ) : (
-                        <span className="font-mono text-[9px] uppercase text-muted">Locked</span>
-                      )}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {canVerifyOrPing && sess && m.id !== actingMember?.id && m.role !== 'owner' && m.role !== 'admin' && (
+                          <>
+                            <button
+                              type="button"
+                              disabled={(sess.productivityPings?.length ?? 0) >= 3}
+                              onClick={async () => {
+                                const res = await sendProductivityPing(sess.id)
+                                if (res.ok) toast.success(`Productivity ping sent to ${m.displayName} (5m window)`)
+                                else toast.error(res.error || 'Could not send ping')
+                              }}
+                              className="inline-flex items-center gap-1 border border-orange/50 bg-orange/5 px-2 py-1 font-mono text-[9px] uppercase text-ink hover:bg-orange/15 disabled:opacity-40"
+                            >
+                              <BellRing className="size-3 text-orange" /> Ping ({sess.productivityPings?.length ?? 0}/3)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const res = await rejectAttendanceSession(
+                                  sess.id,
+                                  'unpresent',
+                                  'Flagged unpresent / rejected by manager',
+                                )
+                                if (res.ok) toast.success(`Marked ${m.displayName} unpresent / rejected`)
+                                else toast.error(res.error || 'Could not reject attendance')
+                              }}
+                              className="inline-flex items-center gap-1 border border-red/40 bg-red/5 px-2 py-1 font-mono text-[9px] uppercase text-red hover:bg-red/10"
+                            >
+                              <ShieldX className="size-3" /> Unpresent
+                            </button>
+                          </>
+                        )}
+                        {canManageAttendanceAccess &&
+                          (m.id !== actingMember?.id && m.role !== 'owner' && m.role !== 'admin' ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingId(m.id)
+                                setEditWsIds(m.workspaceIds)
+                                setEditDeptIds(m.departmentIds)
+                                setEditWinStart(m.attendanceWindowStart ?? '')
+                                setEditCoreStart(m.compulsoryPeriodStart ?? '')
+                                setEditCoreEnd(m.compulsoryPeriodEnd ?? '')
+                                setEditHalfDay(m.halfDayCutoff ?? '')
+                                setEditWinEnd(m.attendanceWindowEnd ?? '')
+                              }}
+                              className="inline-flex items-center gap-1 border border-rule bg-paper px-2 py-1 font-mono text-[9px] uppercase text-ink hover:border-ink"
+                            >
+                              <MapPin className="size-3" /> Edit
+                            </button>
+                          ) : (
+                            <span className="font-mono text-[9px] uppercase text-muted">Locked</span>
+                          ))}
+                      </div>
                     </td>
                   )}
                 </tr>
@@ -336,31 +412,39 @@ export default function Team() {
               </div>
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div>
-                <label className="mono-label mb-1 block" htmlFor="att-win-start">
-                  Eligible from (HH:mm, blank = anytime)
-                </label>
-                <input
-                  id="att-win-start"
-                  type="time"
-                  value={editWinStart}
-                  onChange={(e) => setEditWinStart(e.target.value)}
-                  className="min-h-[38px] w-full border border-rule bg-paper px-3 text-[13px] text-ink"
-                />
-              </div>
-              <div>
-                <label className="mono-label mb-1 block" htmlFor="att-win-end">
-                  Eligible until (HH:mm, blank = anytime)
-                </label>
-                <input
-                  id="att-win-end"
-                  type="time"
-                  value={editWinEnd}
-                  onChange={(e) => setEditWinEnd(e.target.value)}
-                  className="min-h-[38px] w-full border border-rule bg-paper px-3 text-[13px] text-ink"
-                />
-              </div>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+              <TimePicker24
+                id="att-win-start"
+                label="Eligible From"
+                hint="Blank = anytime"
+                value={editWinStart}
+                onChange={setEditWinStart}
+              />
+              <TimePicker24
+                id="att-core-start"
+                label="Compulsory Start"
+                value={editCoreStart}
+                onChange={setEditCoreStart}
+              />
+              <TimePicker24
+                id="att-core-end"
+                label="Compulsory End"
+                value={editCoreEnd}
+                onChange={setEditCoreEnd}
+              />
+              <TimePicker24
+                id="att-half-day"
+                label="Half-Day Starts At"
+                value={editHalfDay}
+                onChange={setEditHalfDay}
+              />
+              <TimePicker24
+                id="att-win-end"
+                label="Lock / Cutoff"
+                hint="Blank = anytime"
+                value={editWinEnd}
+                onChange={setEditWinEnd}
+              />
             </div>
 
             <button
@@ -372,6 +456,9 @@ export default function Team() {
                   workspaceIds: editWsIds,
                   departmentIds: editDeptIds,
                   attendanceWindowStart: editWinStart || '',
+                  compulsoryPeriodStart: editCoreStart || '',
+                  compulsoryPeriodEnd: editCoreEnd || '',
+                  halfDayCutoff: editHalfDay || '',
                   attendanceWindowEnd: editWinEnd || '',
                 })
                 setSavingAccess(false)
