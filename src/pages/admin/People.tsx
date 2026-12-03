@@ -1,22 +1,353 @@
 import { useEffect, useMemo, useState } from 'react'
 import QRCode from 'qrcode'
-import { Check, Copy, Link2, Plus, Shield, UserMinus, UserPlus } from 'lucide-react'
+import { BookmarkPlus, Check, Copy, Link2, Plus, Shield, Trash2, UserMinus, UserPlus } from 'lucide-react'
 import { toast } from 'sonner'
 import { PageHeader, SectionCard } from '@/components/ui/PageHeader'
 import { Tag } from '@/components/ui/StatusDot'
 import { useCrewOS } from '@/context/CrewOSContext'
 import {
+  DEFAULT_MANAGER_PERKS,
   MEMBER_PERMISSION_CATALOG,
   type ChatModerationScope,
   type MemberPermission,
   type OrgMember,
   type OrgRole,
   type ProvisionedEmployeeReceipt,
+  type RoleTemplate,
+  type Workspace,
 } from '@/types/crewos'
 import { cn } from '@/lib/utils'
 
 function generateTempPassword(): string {
   return `Crew#${Math.random().toString(36).slice(2, 6).toUpperCase()}${Math.floor(10 + Math.random() * 89)}`
+}
+
+interface RoleTemplateAndPerksPanelProps {
+  role: Exclude<OrgRole, 'owner'>
+  isOwnerTarget?: boolean
+  onRoleChange: (nextRole: Exclude<OrgRole, 'owner'>) => void
+  perkScope: 'org' | 'branches'
+  onPerkScopeChange: (nextScope: 'org' | 'branches') => void
+  samePerksForAllBranches: boolean
+  onSamePerksChange: (same: boolean) => void
+  permissions: MemberPermission[]
+  onPermissionsChange: (next: MemberPermission[]) => void
+  branchPermissions: Record<string, MemberPermission[]>
+  onBranchPermissionsChange: (next: Record<string, MemberPermission[]>) => void
+  selectedWorkspaceIds: string[]
+  workspaces: Workspace[]
+  roleTemplates: RoleTemplate[]
+  onSaveTemplate: (params: {
+    id?: string
+    name: string
+    baseRole: Exclude<OrgRole, 'owner'>
+    permissions: MemberPermission[]
+  }) => Promise<void>
+  onDeleteTemplate: (templateId: string) => Promise<void>
+}
+
+function RoleTemplateAndPerksPanel({
+  role,
+  isOwnerTarget,
+  onRoleChange,
+  perkScope,
+  onPerkScopeChange,
+  samePerksForAllBranches,
+  onSamePerksChange,
+  permissions,
+  onPermissionsChange,
+  branchPermissions,
+  onBranchPermissionsChange,
+  selectedWorkspaceIds,
+  workspaces,
+  roleTemplates,
+  onSaveTemplate,
+  onDeleteTemplate,
+}: RoleTemplateAndPerksPanelProps) {
+  const [selectedTemplateId, setSelectedTemplateId] = useState<string>('')
+  const [templateName, setTemplateName] = useState('')
+  const [savingTpl, setSavingTpl] = useState(false)
+  const [activeBranchId, setActiveBranchId] = useState<string>('')
+
+  const activeBranches = useMemo(
+    () => workspaces.filter((w) => selectedWorkspaceIds.includes(w.id)),
+    [workspaces, selectedWorkspaceIds],
+  )
+  const focusedBranchId = useMemo(() => {
+    if (activeBranches.some((b) => b.id === activeBranchId)) return activeBranchId
+    return activeBranches[0]?.id ?? ''
+  }, [activeBranches, activeBranchId])
+
+  const isPerBranchMode = perkScope === 'branches' && !samePerksForAllBranches
+  const currentPerks: MemberPermission[] = isPerBranchMode && focusedBranchId
+    ? branchPermissions[focusedBranchId] ?? permissions
+    : permissions
+
+  const applyPerks = (next: MemberPermission[]) => {
+    if (isPerBranchMode && focusedBranchId) {
+      onBranchPermissionsChange({ ...branchPermissions, [focusedBranchId]: next })
+    } else {
+      onPermissionsChange(next)
+    }
+  }
+
+  const togglePerk = (perk: MemberPermission) => {
+    const next = currentPerks.includes(perk)
+      ? currentPerks.filter((p) => p !== perk)
+      : [...currentPerks, perk]
+    applyPerks(next)
+  }
+
+  const applyTemplate = (tplId: string, baseRole: Exclude<OrgRole, 'owner'>, tplPerks: MemberPermission[]) => {
+    setSelectedTemplateId(tplId)
+    if (!isOwnerTarget) onRoleChange(baseRole)
+    applyPerks([...tplPerks])
+  }
+
+  const activeCustomTpl = roleTemplates.find((t) => t.id === selectedTemplateId)
+
+  const handleSaveNewTemplate = async () => {
+    const trimmed = templateName.trim()
+    if (!trimmed) {
+      toast.error('Enter a template name first.')
+      return
+    }
+    setSavingTpl(true)
+    try {
+      await onSaveTemplate({ name: trimmed, baseRole: role, permissions: currentPerks })
+      toast.success(`Saved role template "${trimmed}"`)
+      setTemplateName('')
+    } finally {
+      setSavingTpl(false)
+    }
+  }
+
+  const handleUpdateSelectedTemplate = async () => {
+    if (!activeCustomTpl) return
+    setSavingTpl(true)
+    try {
+      await onSaveTemplate({
+        id: activeCustomTpl.id,
+        name: activeCustomTpl.name,
+        baseRole: role,
+        permissions: currentPerks,
+      })
+      toast.success(`Updated template "${activeCustomTpl.name}"`)
+    } finally {
+      setSavingTpl(false)
+    }
+  }
+
+  return (
+    <div className="space-y-4 border-t border-rule pt-4">
+      {/* Role Templates */}
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="mono-label">Role Templates &amp; Base Role</span>
+          {!isOwnerTarget && (
+            <select
+              value={role}
+              onChange={(e) => onRoleChange(e.target.value as Exclude<OrgRole, 'owner'>)}
+              className="min-h-[34px] border border-rule bg-paper px-2.5 text-[12px] text-ink"
+            >
+              <option value="employee">Role: Employee</option>
+              <option value="manager">Role: Manager</option>
+              <option value="admin">Role: Admin</option>
+            </select>
+          )}
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => applyTemplate('builtin-manager', 'manager', DEFAULT_MANAGER_PERKS)}
+            className={cn(
+              'border px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.06em]',
+              selectedTemplateId === 'builtin-manager'
+                ? 'border-orange bg-orange/10 text-ink'
+                : 'border-rule bg-paper text-ink-2 hover:border-ink',
+            )}
+          >
+            Manager (Built-in · {DEFAULT_MANAGER_PERKS.length} perks)
+          </button>
+          {roleTemplates.map((tpl) => (
+            <button
+              key={tpl.id}
+              type="button"
+              onClick={() => applyTemplate(tpl.id, tpl.baseRole, tpl.permissions)}
+              className={cn(
+                'border px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.06em]',
+                selectedTemplateId === tpl.id
+                  ? 'border-orange bg-orange/10 text-ink'
+                  : 'border-rule bg-paper text-ink-2 hover:border-ink',
+              )}
+            >
+              {tpl.name} ({tpl.baseRole} · {tpl.permissions.length})
+            </button>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 pt-1">
+          <input
+            type="text"
+            value={templateName}
+            onChange={(e) => setTemplateName(e.target.value)}
+            placeholder="New template name (e.g. Shift Lead)…"
+            className="min-h-[34px] flex-1 min-w-[200px] border border-rule bg-paper px-2.5 text-[12px] text-ink"
+          />
+          <button
+            type="button"
+            disabled={savingTpl}
+            onClick={() => void handleSaveNewTemplate()}
+            className="inline-flex min-h-[34px] items-center gap-1.5 border border-rule-2 bg-white px-3 font-mono text-[10px] uppercase text-ink hover:border-ink disabled:opacity-50"
+          >
+            <BookmarkPlus className="size-3.5 text-orange" /> Save as Template
+          </button>
+          {activeCustomTpl && (
+            <>
+              <button
+                type="button"
+                disabled={savingTpl}
+                onClick={() => void handleUpdateSelectedTemplate()}
+                className="inline-flex min-h-[34px] items-center gap-1 border border-green/50 bg-green/5 px-3 font-mono text-[10px] uppercase text-green hover:bg-green/10"
+              >
+                Update &ldquo;{activeCustomTpl.name}&rdquo;
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  await onDeleteTemplate(activeCustomTpl.id)
+                  setSelectedTemplateId('')
+                  toast.success(`Deleted template "${activeCustomTpl.name}"`)
+                }}
+                className="inline-flex min-h-[34px] items-center gap-1 border border-rule bg-white px-2.5 font-mono text-[10px] uppercase text-red hover:border-red"
+              >
+                <Trash2 className="size-3" /> Delete
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* Perk Transfer Hierarchy */}
+      <div className="space-y-2.5 border border-rule bg-paper-2 p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="mono-label">Perk Transfer Scope</span>
+          <div className="inline-flex border border-rule bg-paper">
+            <button
+              type="button"
+              onClick={() => onPerkScopeChange('org')}
+              className={cn(
+                'px-3 py-1 font-mono text-[10px] uppercase',
+                perkScope === 'org' ? 'bg-ink text-paper' : 'text-muted hover:text-ink',
+              )}
+            >
+              Entire Organization
+            </button>
+            <button
+              type="button"
+              onClick={() => onPerkScopeChange('branches')}
+              className={cn(
+                'border-l border-rule px-3 py-1 font-mono text-[10px] uppercase',
+                perkScope === 'branches' ? 'bg-ink text-paper' : 'text-muted hover:text-ink',
+              )}
+            >
+              Selected Branches ({activeBranches.length})
+            </button>
+          </div>
+        </div>
+
+        {perkScope === 'branches' && (
+          <div className="space-y-2 pt-1">
+            <label className="flex cursor-pointer items-center gap-2 text-[12px] text-ink">
+              <input
+                type="checkbox"
+                checked={samePerksForAllBranches}
+                onChange={(e) => onSamePerksChange(e.target.checked)}
+                className="size-3.5 accent-orange"
+              />
+              <span>Keep perks same for all selected branches</span>
+            </label>
+
+            {!samePerksForAllBranches && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                {activeBranches.length === 0 ? (
+                  <span className="font-mono text-[11px] text-red">
+                    Select at least one branch above to configure per-branch perks.
+                  </span>
+                ) : (
+                  <>
+                    {activeBranches.map((ws) => (
+                      <button
+                        key={ws.id}
+                        type="button"
+                        onClick={() => setActiveBranchId(ws.id)}
+                        className={cn(
+                          'border px-2.5 py-1 font-mono text-[10px] uppercase',
+                          focusedBranchId === ws.id
+                            ? 'border-orange bg-orange/10 text-ink'
+                            : 'border-rule bg-paper text-muted hover:text-ink',
+                        )}
+                      >
+                        {ws.name} ({(branchPermissions[ws.id] ?? permissions).length})
+                      </button>
+                    ))}
+                    {activeBranches.length > 1 && focusedBranchId && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const updated = { ...branchPermissions }
+                          for (const b of activeBranches) {
+                            updated[b.id] = [...currentPerks]
+                          }
+                          onBranchPermissionsChange(updated)
+                          toast.success('Copied perks to all selected branches')
+                        }}
+                        className="ml-auto font-mono text-[10px] uppercase text-orange hover:underline"
+                      >
+                        Copy to all branches
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Perks Grid */}
+      <div>
+        <div className="mono-label mb-2">
+          {isPerBranchMode && focusedBranchId
+            ? `Delegated Perks · ${activeBranches.find((b) => b.id === focusedBranchId)?.name ?? 'Branch'}`
+            : 'Delegated Perks'}
+        </div>
+        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          {MEMBER_PERMISSION_CATALOG.map((p) => {
+            const active = currentPerks.includes(p.key)
+            return (
+              <button
+                key={p.key}
+                type="button"
+                onClick={() => togglePerk(p.key)}
+                className={cn(
+                  'flex items-start gap-2 border p-2.5 text-left transition-colors',
+                  active ? 'border-orange bg-orange/5 text-ink' : 'border-rule bg-paper text-muted',
+                )}
+              >
+                <Plus className={cn('mt-0.5 size-3.5 shrink-0', active ? 'rotate-45 text-orange' : 'text-muted')} />
+                <div>
+                  <div className="text-[12px] font-medium text-ink">{p.label}</div>
+                  <div className="text-[11px] text-muted">{p.category}</div>
+                </div>
+              </button>
+            )
+          })}
+        </div>
+      </div>
+    </div>
+  )
 }
 
 export default function AdminPeople() {
@@ -27,8 +358,11 @@ export default function AdminPeople() {
     departments,
     invites,
     attendanceSessions,
+    roleTemplates,
     enrollEmployeeAccount,
     updateMemberAssignments,
+    saveRoleTemplate,
+    deleteRoleTemplate,
     createInvite,
     revokeInvite,
   } = useCrewOS()
@@ -63,15 +397,25 @@ export default function AdminPeople() {
   const [tempPassword, setTempPassword] = useState(() => generateTempPassword())
   const [whatsappPhone, setWhatsappPhone] = useState('')
   const [title, setTitle] = useState('Crew Member')
-  const [selectedWsId, setSelectedWsId] = useState('')
-  const [selectedDeptId, setSelectedDeptId] = useState('')
+  const [enrollRole, setEnrollRole] = useState<Exclude<OrgRole, 'owner'>>('employee')
+  const [enrollWsIds, setEnrollWsIds] = useState<string[]>([])
+  const [enrollDeptIds, setEnrollDeptIds] = useState<string[]>([])
   const [selectedPerks, setSelectedPerks] = useState<MemberPermission[]>([])
+  const [enrollPerkScope, setEnrollPerkScope] = useState<'org' | 'branches'>('org')
+  const [enrollSamePerks, setEnrollSamePerks] = useState(true)
+  const [enrollBranchPerks, setEnrollBranchPerks] = useState<Record<string, MemberPermission[]>>({})
   const [chatModScope, setChatModScope] = useState<ChatModerationScope | ''>('')
   const [enrolling, setEnrolling] = useState(false)
   const [receipt, setReceipt] = useState<ProvisionedEmployeeReceipt | null>(null)
   const [copied, setCopied] = useState(false)
 
   const [editingMember, setEditingMember] = useState<OrgMember | null>(null)
+  const [savingMember, setSavingMember] = useState(false)
+
+  const effectiveEnrollWsIds = useMemo(
+    () => (enrollWsIds.length > 0 ? enrollWsIds : workspaces[0]?.id ? [workspaces[0].id] : []),
+    [enrollWsIds, workspaces],
+  )
 
   const workspaceMap = useMemo(() => new Map(workspaces.map((w) => [w.id, w])), [workspaces])
   const activeSet = useMemo(() => {
@@ -82,15 +426,10 @@ export default function AdminPeople() {
     return s
   }, [attendanceSessions])
 
-  const togglePerk = (perk: MemberPermission) => {
-    setSelectedPerks((prev) => (prev.includes(perk) ? prev.filter((p) => p !== perk) : [...prev, perk]))
-  }
-
   const handleEnroll = async (e: React.FormEvent) => {
     e.preventDefault()
-    const wsId = selectedWsId || workspaces[0]?.id
-    if (!displayName.trim() || !email.trim() || !wsId) {
-      toast.error('Enter name, email, and workspace.')
+    if (!displayName.trim() || !email.trim() || effectiveEnrollWsIds.length === 0) {
+      toast.error('Enter name, email, and at least one workspace/branch.')
       return
     }
     setEnrolling(true)
@@ -101,9 +440,13 @@ export default function AdminPeople() {
         tempPassword,
         whatsappPhone: whatsappPhone.trim(),
         title: title.trim() || 'Crew Member',
-        workspaceIds: [wsId],
-        departmentIds: selectedDeptId ? [selectedDeptId] : [],
+        role: enrollRole,
+        workspaceIds: effectiveEnrollWsIds,
+        departmentIds: enrollDeptIds,
         permissions: selectedPerks,
+        perkScope: enrollPerkScope,
+        samePerksForAllBranches: enrollSamePerks,
+        branchPermissions: enrollBranchPerks,
         chatModerationScope: chatModScope || undefined,
         primaryManagerId: actingMember?.id ?? members[0]?.id ?? '',
       })
@@ -114,7 +457,13 @@ export default function AdminPeople() {
         setEmail('')
         setWhatsappPhone('')
         setTempPassword(generateTempPassword())
+        setEnrollRole('employee')
+        setEnrollWsIds([])
+        setEnrollDeptIds([])
         setSelectedPerks([])
+        setEnrollPerkScope('org')
+        setEnrollSamePerks(true)
+        setEnrollBranchPerks({})
         setChatModScope('')
         setShowEnroll(false)
       } else {
@@ -131,14 +480,6 @@ export default function AdminPeople() {
     await navigator.clipboard.writeText(text)
     setCopied(true)
     window.setTimeout(() => setCopied(false), 2000)
-  }
-
-  const handleToggleMemberPerk = async (m: OrgMember, perk: MemberPermission) => {
-    const next = m.permissions.includes(perk)
-      ? m.permissions.filter((p) => p !== perk)
-      : [...m.permissions, perk]
-    await updateMemberAssignments(m.id, { permissions: next })
-    setEditingMember({ ...m, permissions: next })
   }
 
   return (
@@ -335,31 +676,6 @@ export default function AdminPeople() {
                 className="min-h-[40px] border border-rule bg-paper px-3 text-[13px] text-ink"
               />
               <select
-                value={selectedWsId || workspaces[0]?.id || ''}
-                onChange={(e) => setSelectedWsId(e.target.value)}
-                className="min-h-[40px] border border-rule bg-paper px-3 text-[13px] text-ink"
-              >
-                {workspaces.map((w) => (
-                  <option key={w.id} value={w.id}>
-                    {w.name} ({w.workspaceCode8})
-                  </option>
-                ))}
-              </select>
-              {departments.length > 0 && (
-                <select
-                  value={selectedDeptId}
-                  onChange={(e) => setSelectedDeptId(e.target.value)}
-                  className="min-h-[40px] border border-rule bg-paper px-3 text-[13px] text-ink"
-                >
-                  <option value="">No department</option>
-                  {departments.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.name}
-                    </option>
-                  ))}
-                </select>
-              )}
-              <select
                 value={chatModScope}
                 onChange={(e) => setChatModScope(e.target.value as ChatModerationScope | '')}
                 className="min-h-[40px] border border-rule bg-paper px-3 text-[13px] text-ink"
@@ -370,31 +686,88 @@ export default function AdminPeople() {
               </select>
             </div>
 
+            {/* Multi-Branch Selection */}
             <div>
-              <div className="mono-label mb-2">Delegated Perks (Play the Role)</div>
-              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                {MEMBER_PERMISSION_CATALOG.map((p) => {
-                  const checked = selectedPerks.includes(p.key)
+              <div className="mono-label mb-1.5">
+                Assigned Workspaces &amp; Branches ({effectiveEnrollWsIds.length} selected)
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {workspaces.map((ws) => {
+                  const selected = effectiveEnrollWsIds.includes(ws.id)
+                  const parent = ws.parentWorkspaceId ? workspaceMap.get(ws.parentWorkspaceId) : undefined
                   return (
                     <button
-                      key={p.key}
+                      key={ws.id}
                       type="button"
-                      onClick={() => togglePerk(p.key)}
+                      onClick={() => {
+                        const base = effectiveEnrollWsIds
+                        const next = selected ? base.filter((id) => id !== ws.id) : [...base, ws.id]
+                        if (next.length > 0) setEnrollWsIds(next)
+                      }}
                       className={cn(
-                        'flex items-start gap-2 border p-2.5 text-left transition-colors',
-                        checked ? 'border-orange bg-orange/5' : 'border-rule bg-paper',
+                        'border px-3 py-1.5 font-mono text-[11px]',
+                        selected ? 'border-ink bg-ink text-paper' : 'border-rule bg-paper text-ink-2',
                       )}
                     >
-                      <Plus className={cn('mt-0.5 size-3.5 shrink-0', checked ? 'rotate-45 text-orange' : 'text-muted')} />
-                      <div>
-                        <div className="text-[12px] font-medium text-ink">{p.label}</div>
-                        <div className="text-[11px] text-muted">{p.category}</div>
-                      </div>
+                      {ws.name}
+                      {parent ? ` (Branch of ${parent.code})` : ''}
                     </button>
                   )
                 })}
               </div>
             </div>
+
+            {/* Multi-Department Selection */}
+            {departments.length > 0 && (
+              <div>
+                <div className="mono-label mb-1.5">
+                  Assigned Branch Departments ({enrollDeptIds.length} selected)
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {departments
+                    .filter((d) => effectiveEnrollWsIds.length === 0 || effectiveEnrollWsIds.includes(d.workspaceId))
+                    .map((d) => {
+                      const selected = enrollDeptIds.includes(d.id)
+                      const ws = workspaceMap.get(d.workspaceId)
+                      return (
+                        <button
+                          key={d.id}
+                          type="button"
+                          onClick={() =>
+                            setEnrollDeptIds((prev) =>
+                              prev.includes(d.id) ? prev.filter((id) => id !== d.id) : [...prev, d.id],
+                            )
+                          }
+                          className={cn(
+                            'border px-3 py-1.5 font-mono text-[11px]',
+                            selected ? 'border-orange bg-orange text-paper' : 'border-rule bg-paper text-ink-2',
+                          )}
+                        >
+                          {d.name} {ws ? `· ${ws.code}` : ''}
+                        </button>
+                      )
+                    })}
+                </div>
+              </div>
+            )}
+
+            <RoleTemplateAndPerksPanel
+              role={enrollRole}
+              onRoleChange={setEnrollRole}
+              perkScope={enrollPerkScope}
+              onPerkScopeChange={setEnrollPerkScope}
+              samePerksForAllBranches={enrollSamePerks}
+              onSamePerksChange={setEnrollSamePerks}
+              permissions={selectedPerks}
+              onPermissionsChange={setSelectedPerks}
+              branchPermissions={enrollBranchPerks}
+              onBranchPermissionsChange={setEnrollBranchPerks}
+              selectedWorkspaceIds={effectiveEnrollWsIds}
+              workspaces={workspaces}
+              roleTemplates={roleTemplates}
+              onSaveTemplate={saveRoleTemplate}
+              onDeleteTemplate={deleteRoleTemplate}
+            />
 
             <button
               type="submit"
@@ -422,8 +795,20 @@ export default function AdminPeople() {
           }
         >
           <div className="space-y-5">
-            {/* Title, WhatsApp & Primary Supervisor */}
-            <div className="grid gap-3 sm:grid-cols-3">
+            {/* Name, Title, WhatsApp & Primary Supervisor */}
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div>
+                <label className="mono-label mb-1 block" htmlFor="edit-mem-name">
+                  Full name
+                </label>
+                <input
+                  id="edit-mem-name"
+                  type="text"
+                  value={editingMember.displayName}
+                  onChange={(e) => setEditingMember({ ...editingMember, displayName: e.target.value })}
+                  className="min-h-[38px] w-full border border-rule bg-paper px-3 text-[13px] text-ink"
+                />
+              </div>
               <div>
                 <label className="mono-label mb-1 block" htmlFor="edit-mem-title">
                   Job title
@@ -468,29 +853,6 @@ export default function AdminPeople() {
                       </option>
                     ))}
                 </select>
-              </div>
-            </div>
-
-            {/* Role */}
-            <div>
-              <div className="mono-label mb-1.5">Role</div>
-              <div className="flex flex-wrap gap-2">
-                {(['employee', 'manager', 'admin'] as OrgRole[]).map((r) => (
-                  <button
-                    key={r}
-                    type="button"
-                    onClick={async () => {
-                      await updateMemberAssignments(editingMember.id, { role: r })
-                      setEditingMember({ ...editingMember, role: r })
-                    }}
-                    className={cn(
-                      'border px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.08em]',
-                      editingMember.role === r ? 'border-ink bg-ink text-paper' : 'border-rule bg-paper text-muted',
-                    )}
-                  >
-                    {r}
-                  </button>
-                ))}
               </div>
             </div>
 
@@ -615,48 +977,68 @@ export default function AdminPeople() {
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={async () => {
-                await updateMemberAssignments(editingMember.id, {
-                  title: editingMember.title,
-                  whatsappPhone: editingMember.whatsappPhone ?? '',
-                  primaryManagerId: editingMember.primaryManagerId ?? '',
-                  workspaceIds: editingMember.workspaceIds,
-                  departmentIds: editingMember.departmentIds,
-                  attendanceWindowStart: editingMember.attendanceWindowStart ?? '',
-                  attendanceWindowEnd: editingMember.attendanceWindowEnd ?? '',
-                  ...(editingMember.chatModerationScope ? { chatModerationScope: editingMember.chatModerationScope } : {}),
-                })
-                toast.success(`Updated ${editingMember.displayName}'s profile & assignments`)
-              }}
-              className="min-h-[40px] bg-ink px-5 font-mono text-[10px] uppercase tracking-[0.08em] text-paper hover:bg-orange"
-            >
-              Save Profile &amp; Branch Assignments
-            </button>
+            <RoleTemplateAndPerksPanel
+              role={editingMember.role === 'owner' ? 'admin' : editingMember.role}
+              isOwnerTarget={editingMember.role === 'owner'}
+              onRoleChange={(nextRole) => setEditingMember({ ...editingMember, role: nextRole })}
+              perkScope={editingMember.perkScope ?? 'org'}
+              onPerkScopeChange={(nextScope) => setEditingMember({ ...editingMember, perkScope: nextScope })}
+              samePerksForAllBranches={editingMember.samePerksForAllBranches ?? true}
+              onSamePerksChange={(same) => setEditingMember({ ...editingMember, samePerksForAllBranches: same })}
+              permissions={editingMember.permissions}
+              onPermissionsChange={(nextPerks) => setEditingMember({ ...editingMember, permissions: nextPerks })}
+              branchPermissions={editingMember.branchPermissions ?? {}}
+              onBranchPermissionsChange={(nextBranchPerks) =>
+                setEditingMember({ ...editingMember, branchPermissions: nextBranchPerks })
+              }
+              selectedWorkspaceIds={editingMember.workspaceIds}
+              workspaces={workspaces}
+              roleTemplates={roleTemplates}
+              onSaveTemplate={saveRoleTemplate}
+              onDeleteTemplate={deleteRoleTemplate}
+            />
 
-            {/* Delegated Perks */}
-            <div className="border-t border-rule pt-4">
-              <div className="mono-label mb-2">Delegated Perks</div>
-              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                {MEMBER_PERMISSION_CATALOG.map((p) => {
-                  const active = editingMember.permissions.includes(p.key)
-                  return (
-                    <button
-                      key={p.key}
-                      type="button"
-                      onClick={() => void handleToggleMemberPerk(editingMember, p.key)}
-                      className={cn(
-                        'flex items-center justify-between border px-3 py-2 text-left text-[12px]',
-                        active ? 'border-green bg-green/5 text-ink' : 'border-rule bg-paper text-muted',
-                      )}
-                    >
-                      <span>{p.label}</span>
-                      {active && <Check className="size-3.5 text-green" />}
-                    </button>
-                  )
-                })}
-              </div>
+            <div className="flex flex-wrap items-center gap-3 pt-2">
+              <button
+                type="button"
+                disabled={savingMember}
+                onClick={async () => {
+                  setSavingMember(true)
+                  try {
+                    await updateMemberAssignments(editingMember.id, {
+                      displayName: editingMember.displayName.trim() || editingMember.displayName,
+                      title: editingMember.title,
+                      whatsappPhone: editingMember.whatsappPhone ?? '',
+                      primaryManagerId: editingMember.primaryManagerId ?? '',
+                      ...(editingMember.role !== 'owner' ? { role: editingMember.role } : {}),
+                      workspaceIds: editingMember.workspaceIds,
+                      departmentIds: editingMember.departmentIds,
+                      attendanceWindowStart: editingMember.attendanceWindowStart ?? '',
+                      attendanceWindowEnd: editingMember.attendanceWindowEnd ?? '',
+                      permissions: editingMember.permissions,
+                      perkScope: editingMember.perkScope ?? 'org',
+                      samePerksForAllBranches: editingMember.samePerksForAllBranches ?? true,
+                      branchPermissions: editingMember.branchPermissions ?? {},
+                      ...(editingMember.chatModerationScope
+                        ? { chatModerationScope: editingMember.chatModerationScope }
+                        : {}),
+                    })
+                    toast.success(`Saved all changes for ${editingMember.displayName}`)
+                  } finally {
+                    setSavingMember(false)
+                  }
+                }}
+                className="min-h-[40px] bg-ink px-5 font-mono text-[10px] uppercase tracking-[0.08em] text-paper hover:bg-orange disabled:opacity-50"
+              >
+                {savingMember ? 'Saving…' : 'Save All Member Changes'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditingMember(null)}
+                className="min-h-[40px] border border-rule bg-paper px-4 font-mono text-[10px] uppercase text-muted hover:text-ink"
+              >
+                Cancel
+              </button>
             </div>
           </div>
         </SectionCard>
@@ -669,7 +1051,7 @@ export default function AdminPeople() {
               <tr className="border-b border-rule font-mono text-[11px] uppercase text-muted">
                 <th className="py-2 pr-3">Name</th>
                 <th className="py-2 pr-3">Role</th>
-                <th className="py-2 pr-3">Site</th>
+                <th className="py-2 pr-3">Sites</th>
                 <th className="py-2 pr-3">Perks</th>
                 <th className="py-2 pr-3">Status</th>
                 <th className="py-2 text-right">Manage</th>
@@ -679,15 +1061,23 @@ export default function AdminPeople() {
               {members.map((m) => {
                 const site = workspaceMap.get(m.workspaceIds[0])
                 const onShift = activeSet.has(m.id)
+                const isPerBranch = m.perkScope === 'branches' && m.samePerksForAllBranches === false
                 return (
                   <tr key={m.id}>
                     <td className="py-2.5 pr-3 font-medium text-ink">{m.displayName}</td>
                     <td className="py-2.5 pr-3 capitalize text-ink-2">
                       {m.role} · {m.title}
                     </td>
-                    <td className="py-2.5 pr-3 text-muted">{site?.name ?? '—'}</td>
+                    <td className="py-2.5 pr-3 text-muted">
+                      {site?.name ?? '—'}
+                      {m.workspaceIds.length > 1 ? ` +${m.workspaceIds.length - 1}` : ''}
+                    </td>
                     <td className="py-2.5 pr-3 font-mono text-[11px] text-muted">
-                      {m.permissions.length} perk{m.permissions.length === 1 ? '' : 's'}
+                      {isPerBranch
+                        ? `Per-branch (${Object.keys(m.branchPermissions ?? {}).length})`
+                        : `${m.permissions.length} perk${m.permissions.length === 1 ? '' : 's'}${
+                            m.perkScope === 'branches' ? ' · branches' : ''
+                          }`}
                     </td>
                     <td className="py-2.5 pr-3">
                       {m.status === 'offboarded' ? (
@@ -703,7 +1093,7 @@ export default function AdminPeople() {
                           onClick={() => setEditingMember(m)}
                           className="inline-flex items-center gap-1 border border-rule bg-paper px-2.5 py-1 font-mono text-[10px] uppercase text-ink hover:border-ink"
                         >
-                          <Shield className="size-3 text-orange" /> Perks
+                          <Shield className="size-3 text-orange" /> Manage
                         </button>
                         {m.role !== 'owner' && m.id !== actingMember?.id && (
                           <button

@@ -57,6 +57,7 @@ import type {
   OrgRole,
   ProvisionedEmployeeReceipt,
   PulseEntry,
+  RoleTemplate,
   Shift,
   ShiftHandover,
   ShiftSwapOffer,
@@ -166,6 +167,7 @@ interface CrewOSContextValue {
   notifications: NotificationItem[];
   events: WorkforceEvent[];
   broadcasts: BroadcastAlert[];
+  roleTemplates: RoleTemplate[];
   tasks: Task[];
   channels: Channel[];
   resources: WorkstationResource[];
@@ -175,7 +177,7 @@ interface CrewOSContextValue {
   actingMember: OrgMember | null;
   isAdmin: boolean;
   hasAnyDelegatedPerks: boolean;
-  hasPerk: (perk: MemberPermission) => boolean;
+  hasPerk: (perk: MemberPermission, workspaceId?: string) => boolean;
   surface: SurfaceMode;
   setSurface: (s: SurfaceMode) => void;
 
@@ -271,9 +273,13 @@ interface CrewOSContextValue {
     tempPassword: string;
     whatsappPhone: string;
     title: string;
+    role?: Exclude<OrgRole, 'owner'>;
     workspaceIds: string[];
     departmentIds: string[];
     permissions: MemberPermission[];
+    perkScope?: 'org' | 'branches';
+    samePerksForAllBranches?: boolean;
+    branchPermissions?: Record<string, MemberPermission[]>;
     chatModerationScope?: ChatModerationScope;
     chatModerationDepartmentIds?: string[];
     primaryManagerId: string;
@@ -286,12 +292,16 @@ interface CrewOSContextValue {
         OrgMember,
         | 'role'
         | 'status'
+        | 'displayName'
         | 'teamIds'
         | 'departmentIds'
         | 'workspaceIds'
         | 'managerIds'
         | 'primaryManagerId'
         | 'permissions'
+        | 'perkScope'
+        | 'samePerksForAllBranches'
+        | 'branchPermissions'
         | 'chatModerationScope'
         | 'chatModerationDepartmentIds'
         | 'title'
@@ -508,6 +518,15 @@ interface CrewOSContextValue {
   acknowledgeBroadcast: (broadcastId: string) => Promise<void>;
   resolveBroadcast: (broadcastId: string) => Promise<void>;
 
+  // Role Templates
+  saveRoleTemplate: (params: {
+    id?: string;
+    name: string;
+    baseRole: Exclude<OrgRole, 'owner'>;
+    permissions: MemberPermission[];
+  }) => Promise<void>;
+  deleteRoleTemplate: (templateId: string) => Promise<void>;
+
   // Tasks
   createTask: (params: {
     title: string;
@@ -701,6 +720,7 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [events, setEvents] = useState<WorkforceEvent[]>([]);
   const [broadcasts, setBroadcasts] = useState<BroadcastAlert[]>([]);
+  const [roleTemplates, setRoleTemplates] = useState<RoleTemplate[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [channels, setChannels] = useState<Channel[]>([]);
   const [resources, setResources] = useState<WorkstationResource[]>([]);
@@ -1294,6 +1314,25 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
     return () => unsub();
   }, [authReady, user, verifiedOrgId, actingMember]);
 
+  useEffect(() => {
+    if (!authReady || !user || !verifiedOrgId || !actingMember) {
+      setRoleTemplates([]);
+      return;
+    }
+    const q = query(collection(db, `orgs/${verifiedOrgId}/roleTemplates`), where('orgId', '==', verifiedOrgId));
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        setRoleTemplates(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<RoleTemplate, 'id'>) })));
+      },
+      (err) => {
+        if (!auth.currentUser) return;
+        console.warn('Role templates listener warning:', err.message);
+      },
+    );
+    return () => unsub();
+  }, [authReady, user, verifiedOrgId, actingMember]);
+
   const isAdmin = useMemo(
     () => actingMember?.role === 'owner' || actingMember?.role === 'admin',
     [actingMember]
@@ -1305,10 +1344,22 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
   }, [isAdmin, actingMember]);
 
   const hasPerk = useCallback(
-    (perk: MemberPermission): boolean => {
+    (perk: MemberPermission, workspaceId?: string): boolean => {
       if (!actingMember) return false;
       if (actingMember.role === 'owner' || actingMember.role === 'admin') return true;
-      return actingMember.permissions.includes(perk);
+      if (
+        workspaceId &&
+        actingMember.perkScope === 'branches' &&
+        actingMember.samePerksForAllBranches === false &&
+        actingMember.branchPermissions
+      ) {
+        return (actingMember.branchPermissions[workspaceId] ?? []).includes(perk);
+      }
+      if (actingMember.permissions.includes(perk)) return true;
+      if (actingMember.branchPermissions) {
+        return Object.values(actingMember.branchPermissions).some((list) => list.includes(perk));
+      }
+      return false;
     },
     [actingMember]
   );
@@ -2186,9 +2237,13 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
       tempPassword: string;
       whatsappPhone: string;
       title: string;
+      role?: Exclude<OrgRole, 'owner'>;
       workspaceIds: string[];
       departmentIds: string[];
       permissions: MemberPermission[];
+      perkScope?: 'org' | 'branches';
+      samePerksForAllBranches?: boolean;
+      branchPermissions?: Record<string, MemberPermission[]>;
       chatModerationScope?: ChatModerationScope;
       chatModerationDepartmentIds?: string[];
       primaryManagerId: string;
@@ -2212,7 +2267,9 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
       const allowedPermissions: MemberPermission[] = hasPerk('manage_roles_and_perks')
         ? params.permissions
         : [];
-      const derivedRole: OrgRole = allowedPermissions.length > 0 ? 'manager' : 'employee';
+      const derivedRole: OrgRole = hasPerk('manage_roles_and_perks')
+        ? (params.role ?? (allowedPermissions.length > 0 ? 'manager' : 'employee'))
+        : 'employee';
 
       const primaryWs = workspaces.find((w) => w.id === params.workspaceIds[0]);
       if (!primaryWs) {
@@ -2280,6 +2337,11 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
           managerIds: params.primaryManagerId ? [params.primaryManagerId] : [],
           primaryManagerId: params.primaryManagerId || '',
           permissions: allowedPermissions,
+          ...(params.perkScope ? { perkScope: params.perkScope } : {}),
+          ...(params.samePerksForAllBranches !== undefined
+            ? { samePerksForAllBranches: params.samePerksForAllBranches }
+            : {}),
+          ...(params.branchPermissions ? { branchPermissions: params.branchPermissions } : {}),
           ...(allowedPermissions.includes('manage_channels')
             ? {
                 chatModerationScope: params.chatModerationScope || 'entire_workspace',
@@ -2359,12 +2421,16 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
           OrgMember,
           | 'role'
           | 'status'
+          | 'displayName'
           | 'teamIds'
           | 'departmentIds'
           | 'workspaceIds'
           | 'managerIds'
           | 'primaryManagerId'
           | 'permissions'
+          | 'perkScope'
+          | 'samePerksForAllBranches'
+          | 'branchPermissions'
           | 'chatModerationScope'
           | 'chatModerationDepartmentIds'
           | 'title'
@@ -4480,6 +4546,53 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
     [activeOrgId, pushToast],
   );
 
+  const saveRoleTemplate = useCallback(
+    async (params: {
+      id?: string;
+      name: string;
+      baseRole: Exclude<OrgRole, 'owner'>;
+      permissions: MemberPermission[];
+    }) => {
+      if (!activeOrgId || !isAdmin) return;
+      const templateId = params.id || makeId('rtpl');
+      const path = `orgs/${activeOrgId}/roleTemplates/${templateId}`;
+      const existing = roleTemplates.find((t) => t.id === templateId);
+      try {
+        await setDoc(
+          doc(db, path),
+          {
+            id: templateId,
+            orgId: activeOrgId,
+            name: params.name.trim().slice(0, 80),
+            baseRole: params.baseRole,
+            permissions: params.permissions,
+            createdAt: existing?.createdAt ?? serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true },
+        );
+        pushToast('success', `Role template "${params.name.trim()}" saved.`);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, path);
+      }
+    },
+    [activeOrgId, isAdmin, roleTemplates, pushToast],
+  );
+
+  const deleteRoleTemplate = useCallback(
+    async (templateId: string) => {
+      if (!activeOrgId || !isAdmin) return;
+      const path = `orgs/${activeOrgId}/roleTemplates/${templateId}`;
+      try {
+        await deleteDoc(doc(db, path));
+        pushToast('success', 'Role template deleted.');
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, path);
+      }
+    },
+    [activeOrgId, isAdmin, pushToast],
+  );
+
   const reportBrokenResource = useCallback(
     async (resourceId: string) => {
       if (!activeOrgId) return;
@@ -4538,6 +4651,7 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
     notifications,
     events,
     broadcasts,
+    roleTemplates,
     tasks,
     channels,
     resources,
@@ -4610,6 +4724,8 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
     createBroadcast,
     acknowledgeBroadcast,
     resolveBroadcast,
+    saveRoleTemplate,
+    deleteRoleTemplate,
     createTask,
     updateTaskProgress,
     canModerateChannel,

@@ -257,7 +257,7 @@ service cloud.firestore {
 
     function isValidOrgMember(data, orgId, memberId) {
       return data.keys().hasAll(['id', 'orgId', 'displayName', 'title', 'role', 'status', 'teamIds', 'workspaceIds', 'managerIds', 'annualLeaveBalance', 'sickLeaveBalance', 'personalLeaveBalance', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'orgId', 'userId', 'email', 'whatsappPhone', 'displayName', 'title', 'role', 'status', 'teamIds', 'departmentIds', 'workspaceIds', 'managerIds', 'primaryManagerId', 'permissions', 'chatModerationScope', 'chatModerationDepartmentIds', 'attendanceWindowStart', 'attendanceWindowEnd', 'annualLeaveBalance', 'sickLeaveBalance', 'personalLeaveBalance', 'onboardingCompleted', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'orgId', 'userId', 'email', 'whatsappPhone', 'displayName', 'title', 'role', 'status', 'teamIds', 'departmentIds', 'workspaceIds', 'managerIds', 'primaryManagerId', 'permissions', 'perkScope', 'samePerksForAllBranches', 'branchPermissions', 'chatModerationScope', 'chatModerationDepartmentIds', 'attendanceWindowStart', 'attendanceWindowEnd', 'annualLeaveBalance', 'sickLeaveBalance', 'personalLeaveBalance', 'onboardingCompleted', 'createdBy', 'createdAt', 'updatedAt'])
         && data.id == memberId
         && data.orgId == orgId
         && (!('userId' in data) || isValidString(data.userId, 0, 128))
@@ -273,6 +273,9 @@ service cloud.firestore {
         && isValidBoundedList(data.managerIds, 10)
         && (!('primaryManagerId' in data) || isValidString(data.primaryManagerId, 0, 128))
         && (!('permissions' in data) || isValidBoundedList(data.permissions, 20))
+        && (!('perkScope' in data) || data.perkScope in ['org', 'branches'])
+        && (!('samePerksForAllBranches' in data) || data.samePerksForAllBranches is bool)
+        && (!('branchPermissions' in data) || (data.branchPermissions is map && data.branchPermissions.size() <= 50))
         && (!('chatModerationScope' in data) || data.chatModerationScope in ['entire_workspace', 'department_hierarchy', 'custom_departments'])
         && (!('chatModerationDepartmentIds' in data) || isValidBoundedList(data.chatModerationDepartmentIds, 30))
         && (!('attendanceWindowStart' in data) || isValidString(data.attendanceWindowStart, 0, 10))
@@ -282,6 +285,18 @@ service cloud.firestore {
         && data.annualLeaveBalance is number && data.annualLeaveBalance >= -5 && data.annualLeaveBalance <= 120
         && data.sickLeaveBalance is number && data.sickLeaveBalance >= -5 && data.sickLeaveBalance <= 120
         && data.personalLeaveBalance is number && data.personalLeaveBalance >= -5 && data.personalLeaveBalance <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRoleTemplate(data, orgId, templateId) {
+      return data.keys().hasAll(['id', 'orgId', 'name', 'baseRole', 'permissions', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'orgId', 'name', 'baseRole', 'permissions', 'createdAt', 'updatedAt'])
+        && data.id == templateId
+        && data.orgId == orgId
+        && isValidString(data.name, 1, 80)
+        && data.baseRole in ['admin', 'manager', 'employee', 'safety_officer']
+        && data.permissions is list && data.permissions.size() <= 30
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -852,7 +867,7 @@ service cloud.firestore {
             (
               isOrgAdmin(orgId)
               && (existing().role != 'owner' || incoming().role == 'owner')
-              && incoming().diff(existing()).affectedKeys().hasOnly(['userId', 'email', 'whatsappPhone', 'displayName', 'title', 'role', 'status', 'teamIds', 'departmentIds', 'workspaceIds', 'managerIds', 'primaryManagerId', 'permissions', 'chatModerationScope', 'chatModerationDepartmentIds', 'attendanceWindowStart', 'attendanceWindowEnd', 'annualLeaveBalance', 'sickLeaveBalance', 'personalLeaveBalance', 'updatedAt'])
+              && incoming().diff(existing()).affectedKeys().hasOnly(['userId', 'email', 'whatsappPhone', 'displayName', 'title', 'role', 'status', 'teamIds', 'departmentIds', 'workspaceIds', 'managerIds', 'primaryManagerId', 'permissions', 'perkScope', 'samePerksForAllBranches', 'branchPermissions', 'chatModerationScope', 'chatModerationDepartmentIds', 'attendanceWindowStart', 'attendanceWindowEnd', 'annualLeaveBalance', 'sickLeaveBalance', 'personalLeaveBalance', 'updatedAt'])
             ) ||
             (
               !isTargetAdminData(existing())
@@ -868,6 +883,14 @@ service cloud.firestore {
             (hasActiveOrgAccess(orgId) && existing().userId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['onboardingCompleted', 'updatedAt']))
           );
         allow delete: if false;
+      }
+
+      // Role Templates (Admin-managed permission presets)
+      match /roleTemplates/{templateId} {
+        allow get: if isValidId(orgId) && isValidId(templateId) && hasActiveOrgAccess(orgId);
+        allow list: if hasActiveOrgAccess(orgId) && resource.data.orgId == orgId;
+        allow create, update: if isValidId(orgId) && isValidId(templateId) && isOrgAdmin(orgId) && isValidRoleTemplate(incoming(), orgId, templateId);
+        allow delete: if isValidId(orgId) && isValidId(templateId) && isOrgAdmin(orgId);
       }
 
       // Dynamic Departments (Admin or Delegated manage_departments — full CRUD including delete)

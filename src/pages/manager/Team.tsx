@@ -244,7 +244,7 @@ export default function Team() {
                   </td>
                   {canManageAttendanceAccess && (
                     <td className="px-3 py-2.5">
-                      {isAdmin || (m.id !== actingMember?.id && m.role !== 'owner' && m.role !== 'admin') ? (
+                      {m.id !== actingMember?.id && m.role !== 'owner' && m.role !== 'admin' ? (
                         <button
                           type="button"
                           onClick={() => {

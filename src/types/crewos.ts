@@ -189,6 +189,9 @@ export interface OrgMember {
   managerIds: string[];
   primaryManagerId?: string;
   permissions: MemberPermission[];
+  perkScope?: 'org' | 'branches';
+  samePerksForAllBranches?: boolean;
+  branchPermissions?: Record<string, MemberPermission[]>;
   chatModerationScope?: ChatModerationScope;
   chatModerationDepartmentIds?: string[];
   annualLeaveBalance: number;
@@ -649,6 +652,27 @@ export interface BroadcastAlert {
   createdByMemberId: string;
   createdByName: string;
   acknowledgedByMemberIds: string[];
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export const DEFAULT_MANAGER_PERKS: MemberPermission[] = [
+  'issue_managerkey_pins',
+  'approve_leave',
+  'manage_shifts',
+  'manage_events',
+  'manage_tasks',
+  'manage_channels',
+  'manage_hub',
+  'use_copilot',
+];
+
+export interface RoleTemplate {
+  id: string;
+  orgId: string;
+  name: string;
+  baseRole: Exclude<OrgRole, 'owner'>;
+  permissions: MemberPermission[];
   createdAt?: unknown;
   updatedAt?: unknown;
 }
