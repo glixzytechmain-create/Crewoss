@@ -48,6 +48,7 @@ export default function Shell({ surface }: { surface: Surface }) {
     hasPerk,
     notifications,
     markNotificationRead,
+    markAllNotificationsRead,
     broadcasts,
     acknowledgeBroadcast,
     resolveBroadcast,
@@ -172,16 +173,36 @@ export default function Shell({ surface }: { surface: Surface }) {
           </div>
 
           {notifOpen && (
-            <div className="border border-rule bg-white p-2.5 space-y-2 max-h-56 overflow-y-auto">
-              <div className="flex items-center justify-between">
-                <span className="mono-label !text-[9px]">Inbox ({unreadCount} unread)</span>
-                <button
-                  type="button"
-                  onClick={() => setNotifOpen(false)}
-                  className="font-mono text-[9px] uppercase text-muted hover:text-ink"
-                >
-                  Close
-                </button>
+            <div className="border border-rule bg-white p-2.5 space-y-2 max-h-60 overflow-y-auto">
+              <div className="flex flex-wrap items-center justify-between gap-1">
+                <span className="mono-label !text-[9px]">Inbox ({unreadCount})</span>
+                <div className="flex items-center gap-2">
+                  {unreadCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => void markAllNotificationsRead()}
+                      className="font-mono text-[9px] uppercase text-orange hover:underline"
+                    >
+                      Mark all
+                    </button>
+                  )}
+                  {typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'default' && (
+                    <button
+                      type="button"
+                      onClick={() => void Notification.requestPermission()}
+                      className="font-mono text-[9px] uppercase text-ink hover:underline"
+                    >
+                      Enable push
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setNotifOpen(false)}
+                    className="font-mono text-[9px] uppercase text-muted hover:text-ink"
+                  >
+                    Close
+                  </button>
+                </div>
               </div>
               {notifications.length === 0 ? (
                 <p className="text-[11px] text-muted">No notifications yet.</p>
@@ -257,6 +278,19 @@ export default function Shell({ surface }: { surface: Surface }) {
                 ))}
               </div>
             )}
+            <button
+              type="button"
+              onClick={() => setNotifOpen((v) => !v)}
+              aria-label="Notifications"
+              className="relative p-2 text-muted hover:text-ink"
+            >
+              <Bell className="size-4" />
+              {unreadCount > 0 && (
+                <span className="absolute right-1 top-1 flex size-3.5 items-center justify-center rounded-full bg-orange font-mono text-[8px] text-white">
+                  {unreadCount}
+                </span>
+              )}
+            </button>
             <button
               type="button"
               onClick={logout}

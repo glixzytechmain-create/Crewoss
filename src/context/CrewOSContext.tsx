@@ -442,6 +442,7 @@ interface CrewOSContextValue {
     linkTo?: string;
   }) => Promise<void>;
   markNotificationRead: (notificationId: string) => Promise<void>;
+  markAllNotificationsRead: () => Promise<void>;
 
   // Workforce Event Calendar
   createWorkforceEvent: (params: {
@@ -1197,10 +1198,33 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
       where('orgId', '==', verifiedOrgId),
       where('recipientMemberId', '==', actingMember.id),
     );
+    const seenNotifIds = new Set<string>();
+    let initialLoad = true;
     const unsub = onSnapshot(
       q,
       (snap) => {
-        setNotifications(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<NotificationItem, 'id'>) })));
+        const list = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<NotificationItem, 'id'>) }));
+        if (initialLoad) {
+          list.forEach((n) => seenNotifIds.add(n.id));
+          initialLoad = false;
+        } else {
+          for (const n of list) {
+            if (!seenNotifIds.has(n.id)) {
+              seenNotifIds.add(n.id);
+              if (!n.read) {
+                pushToast('info', `${n.title}: ${n.summary}`);
+                if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+                  try {
+                    new Notification(n.title, { body: n.summary });
+                  } catch {
+                    // ignore environments blocking Notification constructor
+                  }
+                }
+              }
+            }
+          }
+        }
+        setNotifications(list);
       },
       (err) => {
         if (!auth.currentUser) return;
@@ -1208,7 +1232,7 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
       },
     );
     return () => unsub();
-  }, [authReady, user, verifiedOrgId, actingMember]);
+  }, [authReady, user, verifiedOrgId, actingMember, pushToast]);
 
   useEffect(() => {
     if (!authReady || !user || !verifiedOrgId || !actingMember) {
@@ -4080,11 +4104,21 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
           targetId: skillId,
           summary: `${actingMember.displayName} marked skill ${skillId} as ${status}.`,
         });
+        const targetSkill = skills.find((s) => s.id === skillId);
+        if (targetSkill && targetSkill.employeeId !== actingMember.id) {
+          void createNotification({
+            recipientMemberId: targetSkill.employeeId,
+            type: 'task',
+            title: `Skill ${status}: ${targetSkill.name}`,
+            summary: `${actingMember.displayName} marked your ${targetSkill.category} skill as ${status}.`,
+            linkTo: '/app/culture',
+          });
+        }
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, path);
       }
     },
-    [actingMember, activeOrgId, writeAuditLog],
+    [actingMember, activeOrgId, skills, createNotification, writeAuditLog],
   );
 
   const sendKudo = useCallback(
@@ -4112,13 +4146,20 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
           message: params.message.trim().slice(0, 300),
           createdAt: serverTimestamp(),
         });
+        void createNotification({
+          recipientMemberId: params.toMemberId,
+          type: 'event',
+          title: `Kudos from ${actingMember.displayName}`,
+          summary: `${params.category.toUpperCase()}: ${params.message.trim().slice(0, 120)}`,
+          linkTo: '/app/culture',
+        });
         return { ok: true };
       } catch (err) {
         handleFirestoreError(err, OperationType.CREATE, path);
         return { ok: false, error: 'Unable to send kudo.' };
       }
     },
-    [actingMember, activeOrgId, members],
+    [actingMember, activeOrgId, members, createNotification],
   );
 
   const markNotificationRead = useCallback(
@@ -4133,6 +4174,21 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
     },
     [activeOrgId],
   );
+
+  const markAllNotificationsRead = useCallback(async () => {
+    if (!activeOrgId) return;
+    const unread = notifications.filter((n) => !n.read);
+    if (unread.length === 0) return;
+    try {
+      const batch = writeBatch(db);
+      for (const n of unread) {
+        batch.update(doc(db, `orgs/${activeOrgId}/notifications/${n.id}`), { read: true });
+      }
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `orgs/${activeOrgId}/notifications`);
+    }
+  }, [activeOrgId, notifications]);
 
   const createWorkforceEvent = useCallback(
     async (params: {
@@ -4529,6 +4585,7 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
     sendKudo,
     createNotification,
     markNotificationRead,
+    markAllNotificationsRead,
     createWorkforceEvent,
     updateWorkforceEvent,
     rsvpWorkforceEvent,

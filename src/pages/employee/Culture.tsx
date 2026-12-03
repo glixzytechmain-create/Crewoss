@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Award, HeartHandshake, Plus, Smile } from 'lucide-react'
+import { Award, Download, HeartHandshake, Plus, Share2, Smile } from 'lucide-react'
 import { toast } from 'sonner'
 import { PageHeader, SectionCard } from '@/components/ui/PageHeader'
 import { Tag } from '@/components/ui/StatusDot'
@@ -9,15 +9,19 @@ import { cn } from '@/lib/utils'
 
 export default function EmployeeCulture() {
   const {
+    org,
     actingMember,
     members,
     workspaces,
+    attendanceSessions,
     skills,
     kudos,
     submitPulse,
     addSelfReportedSkill,
     sendKudo,
   } = useCrewOS()
+
+  const [storyTheme, setStoryTheme] = useState<'ink' | 'paper'>('ink')
 
   const primaryWorkspace = useMemo(() => {
     if (!actingMember) return workspaces[0]
@@ -181,7 +185,10 @@ export default function EmployeeCulture() {
       </div>
 
       <div className="grid gap-5 lg:grid-cols-2">
-        <SectionCard title="Skill Passport" eyebrow="Verified vs self-reported">
+        <SectionCard title="Skill Passport" eyebrow="Credentials">
+          <p className="mb-3 text-[12px] text-muted">
+            Log certifications or equipment skills you hold; managers verify them for shift &amp; safety eligibility.
+          </p>
           <form
             onSubmit={async (e) => {
               e.preventDefault()
@@ -199,38 +206,43 @@ export default function EmployeeCulture() {
                 setAddingSkill(false)
               }
             }}
-            className="mb-4 grid gap-2 sm:grid-cols-3"
+            className="mb-4 space-y-2"
           >
-            <input
-              type="text"
-              value={skillName}
-              onChange={(e) => setSkillName(e.target.value)}
-              placeholder="Skill / cert (e.g. First Aid)"
-              className="min-h-[38px] border border-rule bg-paper px-2.5 text-[13px] text-ink"
-            />
-            <input
-              type="text"
-              value={skillNotes}
-              onChange={(e) => setSkillNotes(e.target.value)}
-              placeholder="Expiry or issuer note"
-              className="min-h-[38px] border border-rule bg-paper px-2.5 text-[13px] text-ink"
-            />
-            <div className="flex gap-1.5">
+            <div className="grid gap-2 sm:grid-cols-2">
+              <input
+                type="text"
+                aria-label="Skill or certification name"
+                value={skillName}
+                onChange={(e) => setSkillName(e.target.value)}
+                placeholder="Skill / cert (e.g. First Aid)"
+                className="min-h-[38px] rounded-none border border-rule bg-paper px-2.5 text-[13px] text-ink"
+              />
+              <input
+                type="text"
+                aria-label="Expiry or issuer note"
+                value={skillNotes}
+                onChange={(e) => setSkillNotes(e.target.value)}
+                placeholder="Expiry or issuer note (optional)"
+                className="min-h-[38px] rounded-none border border-rule bg-paper px-2.5 text-[13px] text-ink"
+              />
+            </div>
+            <div className="flex gap-2">
               <select
+                aria-label="Skill category"
                 value={skillCategory}
                 onChange={(e) => setSkillCategory(e.target.value)}
-                className="min-h-[38px] flex-1 border border-rule bg-paper px-2 text-[12px] text-ink"
+                className="min-h-[38px] flex-1 rounded-none border border-rule bg-paper px-2.5 text-[12px] text-ink"
               >
-                <option value="Safety">Safety</option>
-                <option value="Operations">Operations</option>
-                <option value="Equipment">Equipment</option>
+                <option value="Safety">Category: Safety</option>
+                <option value="Operations">Category: Operations</option>
+                <option value="Equipment">Category: Equipment</option>
               </select>
               <button
                 type="submit"
                 disabled={addingSkill || !skillName.trim()}
-                className="inline-flex min-h-[38px] items-center gap-1 bg-ink px-3 font-mono text-[10px] uppercase text-paper hover:bg-orange disabled:opacity-50"
+                className="inline-flex min-h-[38px] items-center gap-1 bg-ink px-4 font-mono text-[10px] uppercase text-paper hover:bg-orange disabled:opacity-50"
               >
-                <Plus className="size-3" /> Add
+                <Plus className="size-3" /> Add Skill
               </button>
             </div>
           </form>
@@ -279,6 +291,236 @@ export default function EmployeeCulture() {
           )}
         </SectionCard>
       </div>
+
+      {/* Beyond PRD: Shareable Instagram/LinkedIn CrewOS Story Card */}
+      {actingMember && (() => {
+        const mySessions = attendanceSessions.filter((s) => s.employeeId === actingMember.id)
+        const verifiedCheckIns = mySessions.filter((s) => s.verificationMethod === 'managerkey_pin').length
+        const loggedHours = Math.round(
+          mySessions.reduce((acc, s) => {
+            if (!s.clockOutAt) return acc
+            const ms = new Date(s.clockOutAt).getTime() - new Date(s.clockInAt).getTime()
+            return acc + (ms > 0 ? ms / 3_600_000 : 0)
+          }, 0),
+        )
+        const verifiedSkills = mySkills.filter((sk) => sk.status === 'verified')
+        const latestKudo = myKudos[0]
+
+        const renderStoryCanvas = (): HTMLCanvasElement => {
+          const canvas = document.createElement('canvas')
+          canvas.width = 1080
+          canvas.height = 1920
+          const ctx = canvas.getContext('2d')!
+          const dark = storyTheme === 'ink'
+          const bg = dark ? '#141311' : '#f2eee3'
+          const fg = dark ? '#f2eee3' : '#141311'
+          const muted = dark ? '#a8a293' : '#575349'
+          const rule = dark ? '#2d2a24' : '#d6cfbe'
+          const accent = '#e24e1b'
+
+          ctx.fillStyle = bg
+          ctx.fillRect(0, 0, 1080, 1920)
+          ctx.strokeStyle = rule
+          ctx.lineWidth = 4
+          ctx.strokeRect(56, 56, 968, 1808)
+
+          ctx.fillStyle = accent
+          ctx.fillRect(108, 130, 28, 28)
+          ctx.fillStyle = fg
+          ctx.font = 'bold 42px monospace'
+          ctx.fillText('CREWOS // VERIFIED PASSPORT', 156, 158)
+
+          ctx.fillStyle = muted
+          ctx.font = '28px monospace'
+          ctx.fillText((org?.name || 'CREWOS WORKSPACE').toUpperCase(), 108, 230)
+
+          ctx.fillStyle = fg
+          ctx.font = 'bold 92px sans-serif'
+          ctx.fillText(actingMember.displayName.slice(0, 20), 108, 390)
+
+          ctx.fillStyle = accent
+          ctx.font = '32px monospace'
+          ctx.fillText(`${(actingMember.title || actingMember.role).toUpperCase()}`, 108, 452)
+
+          const stats = [
+            { label: 'MANAGERKEY CHECK-INS', val: String(verifiedCheckIns) },
+            { label: 'HOURS LOGGED', val: `${loggedHours}H` },
+            { label: 'VERIFIED SKILLS', val: String(verifiedSkills.length) },
+            { label: 'CREW KUDOS', val: String(myKudos.length) },
+          ]
+          stats.forEach((st, i) => {
+            const col = i % 2
+            const row = Math.floor(i / 2)
+            const x = 108 + col * 440
+            const y = 580 + row * 280
+            ctx.strokeStyle = rule
+            ctx.strokeRect(x, y, 410, 240)
+            ctx.fillStyle = muted
+            ctx.font = '24px monospace'
+            ctx.fillText(st.label, x + 32, y + 64)
+            ctx.fillStyle = i === 0 ? accent : fg
+            ctx.font = 'bold 96px sans-serif'
+            ctx.fillText(st.val, x + 32, y + 184)
+          })
+
+          ctx.fillStyle = muted
+          ctx.font = '26px monospace'
+          ctx.fillText('VERIFIED CREDENTIALS', 108, 1220)
+          ctx.fillStyle = fg
+          ctx.font = '36px sans-serif'
+          const skillLine =
+            verifiedSkills.length > 0
+              ? verifiedSkills.slice(0, 4).map((s) => `✓ ${s.name}`).join('   ')
+              : 'Building verified skill passport on CrewOS'
+          ctx.fillText(skillLine.slice(0, 44), 108, 1286)
+
+          if (latestKudo) {
+            ctx.strokeStyle = rule
+            ctx.strokeRect(108, 1380, 864, 240)
+            ctx.fillStyle = accent
+            ctx.font = '24px monospace'
+            ctx.fillText(`LATEST KUDO · FROM ${(latestKudo.fromName || 'TEAMMATE').toUpperCase()}`, 140, 1440)
+            ctx.fillStyle = fg
+            ctx.font = '34px sans-serif'
+            ctx.fillText(`"${latestKudo.message.slice(0, 46)}"`, 140, 1520)
+          }
+
+          ctx.fillStyle = muted
+          ctx.font = '26px monospace'
+          ctx.fillText('VERIFIED ON CREWOS · GEN-LANG-CLIENT-0110886228.WEB.APP', 108, 1785)
+          return canvas
+        }
+
+        const handleDownloadCard = () => {
+          const canvas = renderStoryCanvas()
+          const a = document.createElement('a')
+          a.href = canvas.toDataURL('image/png')
+          a.download = `crewos-story-${actingMember.displayName.toLowerCase().replace(/\s+/g, '-')}.png`
+          a.click()
+          toast.success('9:16 Story Card downloaded!')
+        }
+
+        const handleShareCard = async () => {
+          const canvas = renderStoryCanvas()
+          const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
+          if (blob && navigator.share && navigator.canShare) {
+            const file = new File([blob], 'crewos-story.png', { type: 'image/png' })
+            if (navigator.canShare({ files: [file] })) {
+              await navigator.share({
+                title: `${actingMember.displayName} · CrewOS Verified`,
+                text: `My verified shift & skill passport on CrewOS`,
+                files: [file],
+              })
+              return
+            }
+          }
+          handleDownloadCard()
+        }
+
+        return (
+          <SectionCard
+            title="Shareable CrewOS Story Card"
+            eyebrow="Instagram / LinkedIn 9:16 Flex Card"
+            action={
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex border border-rule bg-paper">
+                  {(['ink', 'paper'] as const).map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => setStoryTheme(t)}
+                      className={cn(
+                        'px-2.5 py-1 font-mono text-[10px] uppercase',
+                        storyTheme === t ? 'bg-ink text-paper' : 'text-muted hover:text-ink',
+                      )}
+                    >
+                      {t}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={handleDownloadCard}
+                  className="inline-flex min-h-[34px] items-center gap-1 border border-rule bg-white px-3 font-mono text-[10px] uppercase text-ink hover:border-ink"
+                >
+                  <Download className="size-3.5" /> PNG
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleShareCard()}
+                  className="inline-flex min-h-[34px] items-center gap-1 bg-ink px-3 font-mono text-[10px] uppercase text-paper hover:bg-orange"
+                >
+                  <Share2 className="size-3.5" /> Share Story
+                </button>
+              </div>
+            }
+          >
+            <div className="grid gap-5 md:grid-cols-[260px_1fr] items-center">
+              <div
+                className={cn(
+                  'aspect-[9/16] w-full max-w-[260px] border p-4 flex flex-col justify-between',
+                  storyTheme === 'ink'
+                    ? 'border-ink bg-ink text-paper'
+                    : 'border-rule bg-paper text-ink',
+                )}
+              >
+                <div className="space-y-1">
+                  <div className="flex items-center gap-1.5 font-mono text-[9px] uppercase tracking-[0.1em]">
+                    <span className="inline-block size-2 bg-orange" /> CrewOS Passport
+                  </div>
+                  <div className="font-mono text-[9px] uppercase opacity-70">{org?.name ?? 'CrewOS'}</div>
+                  <div className="pt-2 font-display text-[22px] leading-tight">{actingMember.displayName}</div>
+                  <div className="font-mono text-[10px] uppercase text-orange">
+                    {actingMember.title || actingMember.role}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="border border-current/20 p-2">
+                    <div className="font-mono text-[8px] uppercase opacity-70">Check-Ins</div>
+                    <div className="font-display text-[22px] text-orange">{verifiedCheckIns}</div>
+                  </div>
+                  <div className="border border-current/20 p-2">
+                    <div className="font-mono text-[8px] uppercase opacity-70">Hours</div>
+                    <div className="font-display text-[22px]">{loggedHours}h</div>
+                  </div>
+                  <div className="border border-current/20 p-2">
+                    <div className="font-mono text-[8px] uppercase opacity-70">Skills</div>
+                    <div className="font-display text-[22px]">{verifiedSkills.length}</div>
+                  </div>
+                  <div className="border border-current/20 p-2">
+                    <div className="font-mono text-[8px] uppercase opacity-70">Kudos</div>
+                    <div className="font-display text-[22px]">{myKudos.length}</div>
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  {latestKudo && (
+                    <div className="border border-current/20 p-2 text-[10px]">
+                      <div className="font-mono text-[8px] uppercase text-orange">
+                        Kudo · {latestKudo.fromName || 'Teammate'}
+                      </div>
+                      <div className="truncate opacity-90">“{latestKudo.message}”</div>
+                    </div>
+                  )}
+                  <div className="font-mono text-[8px] uppercase tracking-[0.08em] opacity-60">
+                    Verified on CrewOS
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-2 text-[13px] text-ink-2">
+                <p className="font-medium text-ink">Post your verified shift &amp; skill flex card anywhere.</p>
+                <p>
+                  Every stat on this card comes live from your verified ManagerKey check-ins, logged hours, Skill
+                  Passport, and peer kudos. Download as a crisp <strong>1080×1920</strong> Instagram Story PNG or tap{' '}
+                  <strong>Share Story</strong> on mobile.
+                </p>
+              </div>
+            </div>
+          </SectionCard>
+        )
+      })()}
     </div>
   )
 }
