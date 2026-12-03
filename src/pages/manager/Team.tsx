@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
+import { Award, Check, HeartHandshake, Smile } from 'lucide-react'
 import { PageHeader, SectionCard, Stat } from '@/components/ui/PageHeader'
-import { StatusDot } from '@/components/ui/StatusDot'
+import { StatusDot, Tag } from '@/components/ui/StatusDot'
 import { useCrewOS } from '@/context/CrewOSContext'
 import { cn } from '@/lib/utils'
 
@@ -23,8 +24,17 @@ function formatClock(iso?: string): string {
 }
 
 export default function Team() {
-  const { members, workspaces, shifts, attendanceSessions, leaveRequests } = useCrewOS()
+  const { members, workspaces, shifts, attendanceSessions, leaveRequests, pulseEntries, skills, kudos, verifySkill } =
+    useCrewOS()
   const [siteFilter, setSiteFilter] = useState<string>('all')
+
+  const memberMap = useMemo(() => new Map(members.map((m) => [m.id, m])), [members])
+  const pendingSkills = useMemo(() => skills.filter((s) => s.status === 'self_reported'), [skills])
+  const pulseCohortMet = pulseEntries.length >= 5
+  const avgPulseMood = useMemo(() => {
+    if (!pulseCohortMet) return 0
+    return pulseEntries.reduce((sum, p) => sum + p.mood, 0) / pulseEntries.length
+  }, [pulseEntries, pulseCohortMet])
 
   const today = new Date().toISOString().slice(0, 10)
   const workspaceMap = useMemo(() => new Map(workspaces.map((w) => [w.id, w])), [workspaces])
@@ -180,6 +190,75 @@ export default function Team() {
           </tbody>
         </table>
       </SectionCard>
+
+      <div className="grid gap-5 lg:grid-cols-3">
+        <SectionCard title="CrewPulse Trends" eyebrow="Min cohort 5">
+          {!pulseCohortMet ? (
+            <p className="py-4 text-[13px] text-muted">
+              Cohort threshold not met ({pulseEntries.length}/5 responses). Individual pulse responses are suppressed to
+              preserve anonymity.
+            </p>
+          ) : (
+            <div className="space-y-3">
+              <div className="flex items-baseline justify-between">
+                <span className="inline-flex items-center gap-1.5 text-[13px] text-ink-2">
+                  <Smile className="size-4 text-green" /> Average mood
+                </span>
+                <span className="font-mono text-2xl font-bold text-ink">{avgPulseMood.toFixed(1)} / 5</span>
+              </div>
+              <div className="font-mono text-[10px] text-muted">{pulseEntries.length} anonymous responses</div>
+            </div>
+          )}
+        </SectionCard>
+
+        <SectionCard title="Skill Verification" eyebrow={`${pendingSkills.length} pending`}>
+          {pendingSkills.length === 0 ? (
+            <p className="py-4 text-[13px] text-muted">No self-reported skills awaiting verification.</p>
+          ) : (
+            <ul className="divide-y divide-rule">
+              {pendingSkills.slice(0, 5).map((sk) => (
+                <li key={sk.id} className="flex items-center justify-between gap-2 py-2.5">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 text-[13px] font-medium text-ink">
+                      <Award className="size-3.5 text-orange" /> {sk.name}
+                    </div>
+                    <div className="font-mono text-[10px] text-muted">
+                      {memberMap.get(sk.employeeId)?.displayName ?? 'Crew'} · {sk.category}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void verifySkill(sk.id, 'verified')}
+                    className="inline-flex items-center gap-1 border border-rule bg-white px-2.5 py-1 font-mono text-[10px] uppercase text-green hover:border-green"
+                  >
+                    <Check className="size-3" /> Verify
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </SectionCard>
+
+        <SectionCard title="Recent Crew Kudos" eyebrow="Team recognition">
+          {kudos.length === 0 ? (
+            <p className="py-4 text-[13px] text-muted">No peer kudos sent yet.</p>
+          ) : (
+            <ul className="divide-y divide-rule">
+              {kudos.slice(0, 4).map((k) => (
+                <li key={k.id} className="py-2.5 space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1 text-[12px] font-medium text-ink">
+                      <HeartHandshake className="size-3.5 text-orange" /> {k.fromName} → {k.toName}
+                    </span>
+                    <Tag tone="orange">{k.category}</Tag>
+                  </div>
+                  <p className="text-[12px] text-ink-2">{k.message}</p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </SectionCard>
+      </div>
     </div>
   )
 }

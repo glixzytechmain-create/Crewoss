@@ -42,6 +42,7 @@ import type {
   Department,
   GeofenceZone,
   IncidentReport,
+  KudoEntry,
   LeaveCategory,
   LeaveLedgerEntry,
   LeaveRequest,
@@ -52,9 +53,11 @@ import type {
   OrgMember,
   OrgRole,
   ProvisionedEmployeeReceipt,
+  PulseEntry,
   Shift,
   ShiftHandover,
   ShiftSwapOffer,
+  SkillRecord,
   Task,
   Team,
   Workspace,
@@ -153,6 +156,9 @@ interface CrewOSContextValue {
   shiftSwaps: ShiftSwapOffer[];
   handovers: ShiftHandover[];
   incidents: IncidentReport[];
+  pulseEntries: PulseEntry[];
+  skills: SkillRecord[];
+  kudos: KudoEntry[];
   tasks: Task[];
   channels: Channel[];
   resources: WorkstationResource[];
@@ -412,6 +418,16 @@ interface CrewOSContextValue {
     resolutionNotes?: string,
   ) => Promise<void>;
 
+  // CrewPulse (ADV-03), Skill Passport (ADV-05), Crew Recognition (ADV-07)
+  submitPulse: (params: { mood: number; note?: string; workspaceId?: string }) => Promise<void>;
+  addSelfReportedSkill: (params: { name: string; category: string; notes?: string }) => Promise<void>;
+  verifySkill: (skillId: string, status: 'verified' | 'expired') => Promise<void>;
+  sendKudo: (params: {
+    toMemberId: string;
+    category: KudoEntry['category'];
+    message: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
+
   // Tasks
   createTask: (params: {
     title: string;
@@ -599,6 +615,9 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
   const [shiftSwaps, setShiftSwaps] = useState<ShiftSwapOffer[]>([]);
   const [handovers, setHandovers] = useState<ShiftHandover[]>([]);
   const [incidents, setIncidents] = useState<IncidentReport[]>([]);
+  const [pulseEntries, setPulseEntries] = useState<PulseEntry[]>([]);
+  const [skills, setSkills] = useState<SkillRecord[]>([]);
+  const [kudos, setKudos] = useState<KudoEntry[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [channels, setChannels] = useState<Channel[]>([]);
   const [resources, setResources] = useState<WorkstationResource[]>([]);
@@ -809,6 +828,8 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
       setShifts([]);
       setShiftSwaps([]);
       setHandovers([]);
+      setSkills([]);
+      setKudos([]);
       setTasks([]);
       setChannels([]);
       setResources([]);
@@ -899,6 +920,8 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
     bindCollection<Shift>('shifts', setShifts);
     bindCollection<ShiftSwapOffer>('shiftSwaps', setShiftSwaps);
     bindCollection<ShiftHandover>('handovers', setHandovers);
+    bindCollection<SkillRecord>('skills', setSkills);
+    bindCollection<KudoEntry>('kudos', setKudos);
     bindCollection<Task>('tasks', setTasks);
     bindCollection<Channel>('channels', setChannels);
     bindCollection<WorkstationResource>('resources', setResources);
@@ -941,6 +964,31 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
       (err) => {
         if (!auth.currentUser) return;
         console.warn('Incidents listener warning:', err.message);
+      },
+    );
+    return () => unsub();
+  }, [authReady, user, verifiedOrgId, actingMember]);
+
+  useEffect(() => {
+    if (
+      !authReady ||
+      !user ||
+      !verifiedOrgId ||
+      !actingMember ||
+      !['owner', 'admin', 'manager'].includes(actingMember.role)
+    ) {
+      setPulseEntries([]);
+      return;
+    }
+    const q = query(collection(db, `orgs/${verifiedOrgId}/pulseEntries`), where('orgId', '==', verifiedOrgId));
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        setPulseEntries(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<PulseEntry, 'id'>) })));
+      },
+      (err) => {
+        if (!auth.currentUser) return;
+        console.warn('Pulse listener warning:', err.message);
       },
     );
     return () => unsub();
@@ -3608,6 +3656,109 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
     [actingMember, activeOrgId, writeAuditLog],
   );
 
+  const submitPulse = useCallback(
+    async (params: { mood: number; note?: string; workspaceId?: string }) => {
+      if (!actingMember || !activeOrgId) return;
+      const pulseId = makeId('pulse');
+      const path = `orgs/${activeOrgId}/pulseEntries/${pulseId}`;
+      try {
+        await setDoc(doc(db, path), {
+          id: pulseId,
+          orgId: activeOrgId,
+          mood: Math.max(1, Math.min(5, Math.round(params.mood))),
+          anonymous: true,
+          ...(params.note?.trim() ? { note: params.note.trim().slice(0, 500) } : {}),
+          ...(params.workspaceId ? { workspaceId: params.workspaceId } : {}),
+          createdAt: serverTimestamp(),
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, path);
+      }
+    },
+    [actingMember, activeOrgId],
+  );
+
+  const addSelfReportedSkill = useCallback(
+    async (params: { name: string; category: string; notes?: string }) => {
+      if (!actingMember || !activeOrgId) return;
+      const skillId = makeId('skill');
+      const path = `orgs/${activeOrgId}/skills/${skillId}`;
+      try {
+        await setDoc(doc(db, path), {
+          id: skillId,
+          orgId: activeOrgId,
+          employeeId: actingMember.id,
+          name: params.name.trim().slice(0, 120),
+          category: params.category.trim().slice(0, 80) || 'Operations',
+          status: 'self_reported',
+          ...(params.notes?.trim() ? { notes: params.notes.trim().slice(0, 500) } : {}),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, path);
+      }
+    },
+    [actingMember, activeOrgId],
+  );
+
+  const verifySkill = useCallback(
+    async (skillId: string, status: 'verified' | 'expired') => {
+      if (!actingMember || !activeOrgId) return;
+      const path = `orgs/${activeOrgId}/skills/${skillId}`;
+      try {
+        await updateDoc(doc(db, path), {
+          status,
+          verifiedByMemberId: actingMember.id,
+          updatedAt: serverTimestamp(),
+        });
+        await writeAuditLog({
+          action: `skill.${status}`,
+          targetType: 'skill',
+          targetId: skillId,
+          summary: `${actingMember.displayName} marked skill ${skillId} as ${status}.`,
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, path);
+      }
+    },
+    [actingMember, activeOrgId, writeAuditLog],
+  );
+
+  const sendKudo = useCallback(
+    async (params: {
+      toMemberId: string;
+      category: KudoEntry['category'];
+      message: string;
+    }): Promise<{ ok: boolean; error?: string }> => {
+      if (!actingMember || !activeOrgId) return { ok: false, error: 'Not signed in.' };
+      if (params.toMemberId === actingMember.id) {
+        return { ok: false, error: 'You cannot send kudos to yourself.' };
+      }
+      const recipient = members.find((m) => m.id === params.toMemberId);
+      const kudoId = makeId('kudo');
+      const path = `orgs/${activeOrgId}/kudos/${kudoId}`;
+      try {
+        await setDoc(doc(db, path), {
+          id: kudoId,
+          orgId: activeOrgId,
+          fromMemberId: actingMember.id,
+          fromName: actingMember.displayName,
+          toMemberId: params.toMemberId,
+          toName: recipient?.displayName ?? 'Teammate',
+          category: params.category,
+          message: params.message.trim().slice(0, 300),
+          createdAt: serverTimestamp(),
+        });
+        return { ok: true };
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, path);
+        return { ok: false, error: 'Unable to send kudo.' };
+      }
+    },
+    [actingMember, activeOrgId, members],
+  );
+
   const reportBrokenResource = useCallback(
     async (resourceId: string) => {
       if (!activeOrgId) return;
@@ -3660,6 +3811,9 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
     shiftSwaps,
     handovers,
     incidents,
+    pulseEntries,
+    skills,
+    kudos,
     tasks,
     channels,
     resources,
@@ -3716,6 +3870,10 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
     updateWorkspaceDna,
     submitIncident,
     updateIncidentStatus,
+    submitPulse,
+    addSelfReportedSkill,
+    verifySkill,
+    sendKudo,
     createTask,
     updateTaskProgress,
     canModerateChannel,

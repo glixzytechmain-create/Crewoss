@@ -538,3 +538,38 @@ export interface IncidentReport {
   createdAt?: unknown;
   updatedAt?: unknown;
 }
+
+export interface PulseEntry {
+  id: string;
+  orgId: string;
+  mood: number;
+  anonymous: true;
+  note?: string;
+  workspaceId?: string;
+  createdAt?: unknown;
+}
+
+export interface SkillRecord {
+  id: string;
+  orgId: string;
+  employeeId: string;
+  name: string;
+  category: string;
+  status: 'self_reported' | 'verified' | 'expired';
+  notes?: string;
+  verifiedByMemberId?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface KudoEntry {
+  id: string;
+  orgId: string;
+  fromMemberId: string;
+  fromName?: string;
+  toMemberId: string;
+  toName?: string;
+  category: 'teamwork' | 'safety' | 'reliability' | 'craft';
+  message: string;
+  createdAt?: unknown;
+}

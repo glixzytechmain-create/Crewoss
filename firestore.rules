@@ -577,6 +577,46 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidPulseEntry(data, orgId, pulseId) {
+      return data.keys().size() <= 20
+        && data.id == pulseId
+        && data.orgId == orgId
+        && data.mood is int && data.mood >= 1 && data.mood <= 5
+        && data.anonymous == true
+        && (!('note' in data) || isValidString(data.note, 0, 500))
+        && (!('comment' in data) || isValidString(data.comment, 0, 500))
+        && (!('workspaceId' in data) || isValidString(data.workspaceId, 0, 128))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSkill(data, orgId, skillId) {
+      return data.keys().size() <= 25
+        && data.id == skillId
+        && data.orgId == orgId
+        && isValidString(data.employeeId, 1, 128)
+        && data.status in ['self_reported', 'verified', 'expired']
+        && (!('name' in data) || isValidString(data.name, 1, 120))
+        && (!('title' in data) || isValidString(data.title, 1, 120))
+        && (!('category' in data) || isValidString(data.category, 1, 80))
+        && (!('notes' in data) || isValidString(data.notes, 0, 500))
+        && (!('verifiedByMemberId' in data) || isValidString(data.verifiedByMemberId, 0, 128))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidKudo(data, orgId, kudoId) {
+      return data.keys().size() <= 20
+        && data.id == kudoId
+        && data.orgId == orgId
+        && isValidString(data.fromMemberId, 1, 128)
+        && isValidString(data.toMemberId, 1, 128)
+        && data.category in ['teamwork', 'safety', 'reliability', 'craft']
+        && isValidString(data.message, 2, 300)
+        && (!('fromName' in data) || isValidString(data.fromName, 0, 120))
+        && (!('toName' in data) || isValidString(data.toName, 0, 120))
+        && data.createdAt is timestamp;
+    }
+
     // -------------------------------------------------------------------------
     // Collection Match Blocks (Exhaustive Coverage)
     // -------------------------------------------------------------------------
@@ -928,6 +968,31 @@ service cloud.firestore {
         allow create: if isValidId(orgId) && isValidId(incidentId) && hasActiveOrgAccess(orgId) && isValidIncident(incoming(), orgId, incidentId) && incoming().reporterMemberId == getMemberId(orgId) && incoming().status == 'submitted' && incoming().createdAt == request.time && incoming().updatedAt == request.time;
         allow update: if isValidId(orgId) && isValidId(incidentId) && hasActiveOrgAccess(orgId) && isValidIncident(incoming(), orgId, incidentId) && hasAnyRole(orgId, ['owner', 'admin', 'manager', 'safety_officer']) && incoming().id == existing().id && incoming().orgId == existing().orgId && incoming().reporterMemberId == existing().reporterMemberId && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
         allow delete: if false;
+      }
+
+      // Anonymous Crew Pulse Check-ins (Append-Only; Manager+ Read Only)
+      match /pulseEntries/{pulseId} {
+        allow get: if isValidId(orgId) && isValidId(pulseId) && hasActiveOrgAccess(orgId) && resource.data.orgId == orgId && hasAnyRole(orgId, ['owner', 'admin', 'manager']);
+        allow list: if hasActiveOrgAccess(orgId) && resource.data.orgId == orgId && hasAnyRole(orgId, ['owner', 'admin', 'manager']);
+        allow create: if isValidId(orgId) && isValidId(pulseId) && hasActiveOrgAccess(orgId) && isValidPulseEntry(incoming(), orgId, pulseId) && incoming().createdAt == request.time;
+        allow update, delete: if false;
+      }
+
+      // Crew Skills & Certifications
+      match /skills/{skillId} {
+        allow get: if isValidId(orgId) && isValidId(skillId) && hasActiveOrgAccess(orgId) && resource.data.orgId == orgId;
+        allow list: if hasActiveOrgAccess(orgId) && resource.data.orgId == orgId;
+        allow create: if isValidId(orgId) && isValidId(skillId) && hasActiveOrgAccess(orgId) && isValidSkill(incoming(), orgId, skillId) && incoming().employeeId == getMemberId(orgId) && incoming().status == 'self_reported' && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isValidId(orgId) && isValidId(skillId) && hasActiveOrgAccess(orgId) && isValidSkill(incoming(), orgId, skillId) && hasAnyRole(orgId, ['owner', 'admin', 'manager']) && incoming().id == existing().id && incoming().orgId == existing().orgId && incoming().employeeId == existing().employeeId && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time && incoming().status in ['self_reported', 'verified', 'expired'];
+        allow delete: if false;
+      }
+
+      // Peer Kudos & Recognition (Append-Only)
+      match /kudos/{kudoId} {
+        allow get: if isValidId(orgId) && isValidId(kudoId) && hasActiveOrgAccess(orgId) && resource.data.orgId == orgId;
+        allow list: if hasActiveOrgAccess(orgId) && resource.data.orgId == orgId;
+        allow create: if isValidId(orgId) && isValidId(kudoId) && hasActiveOrgAccess(orgId) && isValidKudo(incoming(), orgId, kudoId) && incoming().fromMemberId == getMemberId(orgId) && incoming().toMemberId != getMemberId(orgId) && incoming().createdAt == request.time;
+        allow update, delete: if false;
       }
     }
   }
