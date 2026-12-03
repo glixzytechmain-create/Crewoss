@@ -217,7 +217,7 @@ describe('Phase 3: ManagerKey Cryptographic Negative & Positive Security Tests',
     expect(fail1.ok).toBe(false);
     if (!fail1.ok) {
       expect(fail1.code).toBe('WRONG_PIN');
-      expect(fail1.attemptsRemaining).toBe(2);
+      expect(fail1.attemptsRemaining).toBe(4);
     }
 
     // 8. Correct PIN succeeds atomically
@@ -292,7 +292,7 @@ describe('Phase 3: ManagerKey Cryptographic Negative & Positive Security Tests',
     expect(expRes.ok).toBe(false);
     if (!expRes.ok) expect(expRes.code).toBe('PIN_EXPIRED');
 
-    // Re-issue and exhaust 3 wrong attempts -> LOCKED + COOLDOWN
+    // Re-issue and exhaust 5 wrong attempts -> LOCKED + COOLDOWN
     const reissued = vault.issuePinForManager({
       challengeId: ch.challenge.challengeId,
       orgId: 'org_demo',
@@ -304,9 +304,11 @@ describe('Phase 3: ManagerKey Cryptographic Negative & Positive Security Tests',
     const bad = reissued.pin === '111111' ? '222222' : '111111';
     vault.verifyEmployeePin({ challengeId: ch.challenge.challengeId, orgId: 'org_demo', employeeId: 'mem_alex', workspaceId: 'ws_soho', pin: bad, nowMs: t0 + 64_000 });
     vault.verifyEmployeePin({ challengeId: ch.challenge.challengeId, orgId: 'org_demo', employeeId: 'mem_alex', workspaceId: 'ws_soho', pin: bad, nowMs: t0 + 65_000 });
-    const third = vault.verifyEmployeePin({ challengeId: ch.challenge.challengeId, orgId: 'org_demo', employeeId: 'mem_alex', workspaceId: 'ws_soho', pin: bad, nowMs: t0 + 66_000 });
-    expect(third.ok).toBe(false);
-    if (!third.ok) expect(third.code).toBe('ATTEMPTS_EXHAUSTED');
+    vault.verifyEmployeePin({ challengeId: ch.challenge.challengeId, orgId: 'org_demo', employeeId: 'mem_alex', workspaceId: 'ws_soho', pin: bad, nowMs: t0 + 66_000 });
+    vault.verifyEmployeePin({ challengeId: ch.challenge.challengeId, orgId: 'org_demo', employeeId: 'mem_alex', workspaceId: 'ws_soho', pin: bad, nowMs: t0 + 67_000 });
+    const fifth = vault.verifyEmployeePin({ challengeId: ch.challenge.challengeId, orgId: 'org_demo', employeeId: 'mem_alex', workspaceId: 'ws_soho', pin: bad, nowMs: t0 + 68_000 });
+    expect(fifth.ok).toBe(false);
+    if (!fifth.ok) expect(fifth.code).toBe('ATTEMPTS_EXHAUSTED');
 
     // Immediate new challenge during cooldown is rejected
     const duringCooldown = vault.createChallenge({
@@ -421,5 +423,75 @@ describe('Phase 4: Leave Validation, Partial Day, Overlap & Coverage Conflict', 
     });
     expect(conflictRes.valid).toBe(true);
     expect(conflictRes.hasCoverageConflict).toBe(true);
+  });
+});
+
+describe('Phase 5: ManagerKey Acceptance Matrix & Invite Token Security', () => {
+  it('deduplicates challenges with identical idempotencyKey and allows backup manager PIN issuance', () => {
+    const vault = new ManagerKeyVault();
+    const t0 = 1_700_000_000_000;
+    const geo = vault.verifyLocationAndSign({
+      uid: 'u1',
+      orgId: 'org_1',
+      employeeId: 'emp_1',
+      workspaceId: 'ws_soho',
+      assignedWorkspaceIds: ['ws_soho'],
+      zones: SOHO_ZONES,
+      observation: { lat: 40.7216, lng: -73.9985, accuracyMeters: 15, observedAtMs: t0 - 2000 },
+      nowMs: t0,
+    });
+    expect(geo.allowed).toBe(true);
+
+    const first = vault.createChallenge({
+      uid: 'u1',
+      orgId: 'org_1',
+      employeeId: 'emp_1',
+      workspaceId: 'ws_soho',
+      intent: 'clock_in',
+      primaryManagerId: 'mgr_primary',
+      backupManagerIds: ['mgr_backup'],
+      attestationToken: geo.attestationToken!,
+      idempotencyKey: 'idem_123',
+      nowMs: t0 + 500,
+    });
+    const dup = vault.createChallenge({
+      uid: 'u1',
+      orgId: 'org_1',
+      employeeId: 'emp_1',
+      workspaceId: 'ws_soho',
+      intent: 'clock_in',
+      primaryManagerId: 'mgr_primary',
+      backupManagerIds: ['mgr_backup'],
+      attestationToken: geo.attestationToken!,
+      idempotencyKey: 'idem_123',
+      nowMs: t0 + 1000,
+    });
+    expect(first.ok).toBe(true);
+    expect(dup.ok).toBe(true);
+    if (first.ok && dup.ok) {
+      expect(dup.deduplicated).toBe(true);
+      expect(dup.challenge.challengeId).toBe(first.challenge.challengeId);
+    }
+
+    if (!first.ok) throw new Error('Expected challenge');
+    const backupPin = vault.issuePinForManager({
+      challengeId: first.challenge.challengeId,
+      orgId: 'org_1',
+      actingManagerId: 'mgr_backup',
+      currentEligibleManagerIds: ['mgr_primary', 'mgr_backup'],
+      nowMs: t0 + 2000,
+    });
+    expect(backupPin.ok).toBe(true);
+    if (backupPin.ok) {
+      expect(backupPin.pin).toMatch(/^\d{6}$/);
+    }
+  });
+
+  it('generates and verifies single-use invite token hashes', () => {
+    const vault = new ManagerKeyVault();
+    const { rawToken, tokenHash } = vault.generateInviteToken();
+    expect(rawToken.length).toBeGreaterThanOrEqual(24);
+    expect(vault.hashInviteToken(rawToken)).toBe(tokenHash);
+    expect(vault.hashInviteToken(`${rawToken}_tampered`)).not.toBe(tokenHash);
   });
 });
