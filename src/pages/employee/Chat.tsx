@@ -10,7 +10,7 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore'
-import { Flag, Hash, ListPlus, Lock, MessageSquarePlus, Pin, Plus, Reply, Send, Settings2, Trash2 } from 'lucide-react'
+import { Flag, Hash, ListPlus, Lock, MessageSquarePlus, Pin, Plus, Reply, Send, Settings2, Sparkles, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { PageHeader } from '@/components/ui/PageHeader'
 import { StatusDot, Tag } from '@/components/ui/StatusDot'
@@ -138,6 +138,8 @@ export default function EmployeeChat() {
   } | null>(null)
   const [draftingTask, setDraftingTask] = useState(false)
   const [replyTarget, setReplyTarget] = useState<ChannelMessage | null>(null)
+  const [aiAssistBusy, setAiAssistBusy] = useState(false)
+  const [aiAssistOutput, setAiAssistOutput] = useState<{ label: string; text: string } | null>(null)
   const bottomRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -307,6 +309,34 @@ export default function EmployeeChat() {
       reportedBy: arrayUnion(actingMember.id),
     })
     toast.success('Message flagged for moderator review')
+  }
+
+  const handleCommsAssist = async (action: 'summarize' | 'rewrite' | 'translate') => {
+    if (!activeChannel) return
+    if (action !== 'summarize' && !draft.trim()) {
+      toast.error('Type a message draft first.')
+      return
+    }
+    setAiAssistBusy(true)
+    try {
+      const headers = await getAuthHeader()
+      const res = await fetch('/api/ai/comms-assist', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...headers },
+        body: JSON.stringify({
+          action,
+          text: draft,
+          messages: messages.slice(-20).map((m) => ({ authorName: m.authorName, body: m.body })),
+          targetLanguage: 'Spanish',
+        }),
+      })
+      const json = await res.json()
+      if (json.outputText) {
+        setAiAssistOutput({ label: json.label || 'AI Draft', text: json.outputText })
+      }
+    } finally {
+      setAiAssistBusy(false)
+    }
   }
 
   return (
@@ -516,10 +546,18 @@ export default function EmployeeChat() {
                   )}
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <Tag tone="green">
                     <StatusDot tone="green" pulse /> Live
                   </Tag>
+                  <button
+                    type="button"
+                    disabled={aiAssistBusy || messages.length === 0}
+                    onClick={() => void handleCommsAssist('summarize')}
+                    className="inline-flex min-h-[34px] items-center gap-1 border border-rule-2 bg-white px-2.5 font-mono text-[10px] uppercase tracking-[0.08em] text-ink hover:border-ink disabled:opacity-50"
+                  >
+                    <Sparkles className="size-3 text-orange" /> Summarize
+                  </button>
                   {canModActive && (
                     <button
                       type="button"
@@ -738,6 +776,38 @@ export default function EmployeeChat() {
                 </form>
               )}
 
+              {aiAssistOutput && (
+                <div className="border-t border-orange/30 bg-orange/5 p-3 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-orange">
+                      {aiAssistOutput.label}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      {canPostActive && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDraft(aiAssistOutput.text)
+                            setAiAssistOutput(null)
+                          }}
+                          className="font-mono text-[10px] uppercase text-ink hover:underline"
+                        >
+                          Use as draft
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setAiAssistOutput(null)}
+                        className="font-mono text-[10px] uppercase text-muted hover:text-ink"
+                      >
+                        Dismiss
+                      </button>
+                    </div>
+                  </div>
+                  <p className="text-[12px] leading-relaxed text-ink-2">{aiAssistOutput.text}</p>
+                </div>
+              )}
+
               {replyTarget && (
                 <div className="flex items-center justify-between border-t border-rule bg-paper-2 px-3 py-1.5 text-[11px] text-ink-2">
                   <span className="truncate">
@@ -754,14 +824,30 @@ export default function EmployeeChat() {
               )}
 
               {canPostActive ? (
-                <form onSubmit={(e) => void handleSend(e)} className="flex gap-2 border-t border-rule bg-paper-2 p-3">
+                <form onSubmit={(e) => void handleSend(e)} className="flex flex-wrap gap-2 border-t border-rule bg-paper-2 p-3">
                   <input
                     type="text"
                     value={draft}
                     onChange={(e) => setDraft(e.target.value)}
                     placeholder={`Message #${activeChannel.name}…`}
-                    className="min-h-[42px] flex-1 border border-rule bg-white px-3 text-[13px] text-ink"
+                    className="min-h-[42px] min-w-[180px] flex-1 border border-rule bg-white px-3 text-[13px] text-ink"
                   />
+                  <button
+                    type="button"
+                    disabled={aiAssistBusy || !draft.trim()}
+                    onClick={() => void handleCommsAssist('rewrite')}
+                    className="min-h-[42px] border border-rule-2 bg-white px-2.5 font-mono text-[10px] uppercase text-ink hover:border-ink disabled:opacity-50"
+                  >
+                    Rewrite
+                  </button>
+                  <button
+                    type="button"
+                    disabled={aiAssistBusy || !draft.trim()}
+                    onClick={() => void handleCommsAssist('translate')}
+                    className="min-h-[42px] border border-rule-2 bg-white px-2.5 font-mono text-[10px] uppercase text-ink hover:border-ink disabled:opacity-50"
+                  >
+                    ES
+                  </button>
                   <button
                     type="submit"
                     disabled={sending || !draft.trim()}

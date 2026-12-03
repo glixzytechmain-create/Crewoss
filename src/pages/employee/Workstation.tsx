@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react'
-import { AlertTriangle, ExternalLink, Eye, Flag, MapPin, Plus, Power, Search, ShieldAlert, Siren } from 'lucide-react'
+import { AlertTriangle, ExternalLink, Eye, Flag, MapPin, Plus, Power, Search, ShieldAlert, Siren, Sparkles } from 'lucide-react'
 import { toast } from 'sonner'
 import { PageHeader, SectionCard } from '@/components/ui/PageHeader'
 import { Tag } from '@/components/ui/StatusDot'
 import { GeofenceMap } from '@/components/product/GeofenceMap'
 import { useCrewOS } from '@/context/CrewOSContext'
+import { getAuthHeader } from '@/lib/firebase'
 import type { IncidentReport, OrgRole, Workspace, WorkstationResource } from '@/types/crewos'
 
 export default function EmployeeWorkstation() {
@@ -28,6 +29,13 @@ export default function EmployeeWorkstation() {
   const [incTitle, setIncTitle] = useState('')
   const [incDesc, setIncDesc] = useState('')
   const [submittingInc, setSubmittingInc] = useState(false)
+  const [kbQuestion, setKbQuestion] = useState('')
+  const [kbBusy, setKbBusy] = useState(false)
+  const [kbAnswer, setKbAnswer] = useState<{
+    answer: string
+    supported: boolean
+    citations: Array<{ id: string; title: string; collectionName: string }>
+  } | null>(null)
   const [reportedId, setReportedId] = useState<string | null>(null)
   const [search, setSearch] = useState('')
   const [collectionFilter, setCollectionFilter] = useState('all')
@@ -522,6 +530,72 @@ export default function EmployeeWorkstation() {
               </li>
             ))}
           </ul>
+        )}
+      </SectionCard>
+
+      <SectionCard title="Knowledge Assistant" eyebrow="ACL-filtered SOP Q&A">
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault()
+            if (!kbQuestion.trim()) return
+            setKbBusy(true)
+            try {
+              const headers = await getAuthHeader()
+              const res = await fetch('/api/ai/knowledge-ask', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', ...headers },
+                body: JSON.stringify({
+                  question: kbQuestion.trim(),
+                  resources: visibleResources.map((r) => ({
+                    id: r.id,
+                    title: r.title,
+                    description: r.description,
+                    resourceType: r.resourceType,
+                    collectionName: r.collectionName,
+                    destination: r.destination,
+                  })),
+                }),
+              })
+              const json = await res.json()
+              setKbAnswer({
+                answer: json.answer || 'No matching policy found.',
+                supported: Boolean(json.supported),
+                citations: Array.isArray(json.citations) ? json.citations : [],
+              })
+            } finally {
+              setKbBusy(false)
+            }
+          }}
+          className="flex flex-wrap gap-2"
+        >
+          <input
+            type="text"
+            value={kbQuestion}
+            onChange={(e) => setKbQuestion(e.target.value)}
+            placeholder="Ask about SOPs, forms, or safety links you have access to…"
+            className="min-h-[40px] min-w-[200px] flex-1 border border-rule bg-paper px-3 text-[13px] text-ink"
+          />
+          <button
+            type="submit"
+            disabled={kbBusy || !kbQuestion.trim()}
+            className="inline-flex min-h-[40px] items-center gap-1.5 bg-ink px-4 font-mono text-[10px] uppercase tracking-[0.08em] text-paper hover:bg-orange disabled:opacity-50"
+          >
+            <Sparkles className="size-3.5" /> {kbBusy ? 'Searching…' : 'Ask Hub'}
+          </button>
+        </form>
+        {kbAnswer && (
+          <div className="mt-3 border border-rule bg-paper-2 p-3 space-y-2">
+            <p className="text-[13px] text-ink-2">{kbAnswer.answer}</p>
+            {kbAnswer.citations.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {kbAnswer.citations.map((c) => (
+                  <Tag key={c.id} tone="green">
+                    {c.title} ({c.collectionName})
+                  </Tag>
+                ))}
+              </div>
+            )}
+          </div>
         )}
       </SectionCard>
     </div>
