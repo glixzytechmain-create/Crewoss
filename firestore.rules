@@ -1136,5 +1136,20 @@ service cloud.firestore {
           && (isOrgAdmin(orgId) || hasPerk(orgId, 'manage_events') || hasPerk(orgId, 'manage_shifts'));
       }
     }
+
+    // -------------------------------------------------------------------------
+    // Server-Only ManagerKey Vault Collections (Firebase Admin SDK Exclusive)
+    // -------------------------------------------------------------------------
+    match /server_managerkey_challenges/{docId} {
+      allow read, write: if false;
+    }
+
+    match /server_managerkey_idempotency/{docId} {
+      allow read, write: if false;
+    }
+
+    match /server_managerkey_cooldowns/{docId} {
+      allow read, write: if false;
+    }
   }
 }

@@ -1,12 +1,14 @@
 import crypto from 'node:crypto';
 import type { GeofenceZone } from '../types/crewos';
 import { evaluateGeofenceObservation, type LocationObservation } from '../lib/geofence';
+import { getAdminFirestore } from './firebaseAdmin';
 
 const EPHEMERAL_FALLBACK_SECRET = crypto.randomBytes(32).toString('hex');
 
 function getServerSecret(): string {
-  return process.env.CREWOS_SERVER_SECRET && process.env.CREWOS_SERVER_SECRET.length >= 16
-    ? process.env.CREWOS_SERVER_SECRET
+  const configured = process.env.MANAGERKEY_SECRET || process.env.CREWOS_SERVER_SECRET;
+  return configured && configured.length >= 16
+    ? configured
     : EPHEMERAL_FALLBACK_SECRET;
 }
 
@@ -408,6 +410,83 @@ export class ManagerKeyVault {
   generateInviteToken(): { rawToken: string; tokenHash: string } {
     const rawToken = crypto.randomBytes(24).toString('base64url');
     return { rawToken, tokenHash: this.hashInviteToken(rawToken) };
+  }
+
+  private async hydrateChallenge(challengeId: string): Promise<void> {
+    if (this.challenges.has(challengeId)) return;
+    const db = getAdminFirestore();
+    if (!db) return;
+    const snap = await db.doc(`server_managerkey_challenges/${challengeId}`).get();
+    if (snap.exists) {
+      this.challenges.set(challengeId, snap.data() as VaultChallenge);
+    }
+  }
+
+  private async persistChallenge(challenge: VaultChallenge): Promise<void> {
+    const db = getAdminFirestore();
+    if (!db) return;
+    await db.doc(`server_managerkey_challenges/${challenge.challengeId}`).set(challenge);
+  }
+
+  async createChallengePersisted(params: Parameters<ManagerKeyVault['createChallenge']>[0]) {
+    const db = getAdminFirestore();
+    const idemDocKey = `${params.orgId}:${params.employeeId}:${params.idempotencyKey}`.replace(/[^a-zA-Z0-9:_-]/g, '_');
+    const cooldownKey = `${params.orgId}:${params.employeeId}`.replace(/[^a-zA-Z0-9:_-]/g, '_');
+
+    if (db) {
+      if (!this.idempotencyIndex.has(idemDocKey)) {
+        const idemSnap = await db.doc(`server_managerkey_idempotency/${idemDocKey}`).get();
+        if (idemSnap.exists) {
+          const cid = String((idemSnap.data() as { challengeId?: string }).challengeId ?? '');
+          if (cid) {
+            this.idempotencyIndex.set(`${params.orgId}:${params.employeeId}:${params.idempotencyKey}`, cid);
+            await this.hydrateChallenge(cid);
+          }
+        }
+      }
+      const cdSnap = await db.doc(`server_managerkey_cooldowns/${cooldownKey}`).get();
+      if (cdSnap.exists) {
+        const until = Number((cdSnap.data() as { untilMs?: number }).untilMs ?? 0);
+        this.employeeCooldownUntil.set(`${params.orgId}:${params.employeeId}`, until);
+      }
+    }
+
+    const res = this.createChallenge(params);
+    if (res.ok && db) {
+      await this.persistChallenge(res.challenge);
+      if (!res.deduplicated) {
+        await db.doc(`server_managerkey_idempotency/${idemDocKey}`).set({ challengeId: res.challenge.challengeId });
+      }
+    }
+    return res;
+  }
+
+  async issuePinForManagerPersisted(params: Parameters<ManagerKeyVault['issuePinForManager']>[0]) {
+    await this.hydrateChallenge(params.challengeId);
+    const res = this.issuePinForManager(params);
+    const ch = this.challenges.get(params.challengeId);
+    if (ch) {
+      await this.persistChallenge(ch);
+    }
+    return res;
+  }
+
+  async verifyEmployeePinPersisted(params: Parameters<ManagerKeyVault['verifyEmployeePin']>[0]) {
+    await this.hydrateChallenge(params.challengeId);
+    const res = this.verifyEmployeePin(params);
+    const ch = this.challenges.get(params.challengeId);
+    if (ch) {
+      await this.persistChallenge(ch);
+    }
+    const db = getAdminFirestore();
+    if (db) {
+      const memCooldown = this.employeeCooldownUntil.get(`${params.orgId}:${params.employeeId}`);
+      if (memCooldown) {
+        const cooldownKey = `${params.orgId}:${params.employeeId}`.replace(/[^a-zA-Z0-9:_-]/g, '_');
+        await db.doc(`server_managerkey_cooldowns/${cooldownKey}`).set({ untilMs: memCooldown });
+      }
+    }
+    return res;
   }
 }
 

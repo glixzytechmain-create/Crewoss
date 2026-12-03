@@ -7,6 +7,7 @@ import { createServer as createViteServer } from 'vite';
 import { decodeProtectedHeader, importX509, jwtVerify } from 'jose';
 import { GoogleGenAI, Type } from '@google/genai';
 import { sharedManagerKeyVault } from './src/server/managerKeyVault.ts';
+import { fetchScopedAiEvidence, getAdminFirestore, verifyOrgMemberScope } from './src/server/firebaseAdmin.ts';
 import type { GeofenceZone, ShiftBriefResponse } from './src/types/crewos.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -309,7 +310,7 @@ export function createApiApp() {
   });
 
   // 2. Create Pending ManagerKey Challenge (Phase 3)
-  app.post('/api/managerkey/challenge', requireFirebaseAuth, (req: AuthedRequest, res) => {
+  app.post('/api/managerkey/challenge', requireFirebaseAuth, async (req: AuthedRequest, res) => {
     const {
       orgId,
       employeeId,
@@ -327,7 +328,7 @@ export function createApiApp() {
       return;
     }
 
-    const result = sharedManagerKeyVault.createChallenge({
+    const result = await sharedManagerKeyVault.createChallengePersisted({
       uid: req.authUser!.uid,
       orgId: String(orgId),
       employeeId: String(employeeId),
@@ -361,18 +362,40 @@ export function createApiApp() {
   });
 
   // 3. Manager Opens Challenge -> Cryptographic 6-Digit PIN Issued Only to Authenticated Manager Session
-  app.post('/api/managerkey/issue-pin', requireFirebaseAuth, (req: AuthedRequest, res) => {
+  app.post('/api/managerkey/issue-pin', requireFirebaseAuth, async (req: AuthedRequest, res) => {
     const { challengeId, orgId, actingManagerId, currentEligibleManagerIds } = req.body ?? {};
     if (!challengeId || !orgId || !actingManagerId || !Array.isArray(currentEligibleManagerIds)) {
       res.status(400).json({ error: 'Missing required manager PIN issuance parameters.' });
       return;
     }
 
-    const result = sharedManagerKeyVault.issuePinForManager({
+    let verifiedManagerId = String(actingManagerId);
+    let verifiedEligibleIds = currentEligibleManagerIds.map(String);
+
+    const adminDb = getAdminFirestore();
+    if (adminDb) {
+      const callerScope = await verifyOrgMemberScope(req.authUser!.uid, String(orgId));
+      if (!callerScope || !callerScope.hasPerk('issue_managerkey_pins')) {
+        res.status(403).json({ error: 'Caller is not authorized to issue ManagerKey PINs in this organization.' });
+        return;
+      }
+      verifiedManagerId = callerScope.member.id;
+      const membersSnap = await adminDb.collection(`orgs/${String(orgId)}/members`).get();
+      verifiedEligibleIds = membersSnap.docs
+        .map((d) => ({ id: d.id, ...(d.data() as { status?: string; role?: string; permissions?: string[] }) }))
+        .filter(
+          (m) =>
+            m.status === 'active' &&
+            (m.role === 'owner' || m.role === 'admin' || (m.permissions ?? []).includes('issue_managerkey_pins')),
+        )
+        .map((m) => m.id);
+    }
+
+    const result = await sharedManagerKeyVault.issuePinForManagerPersisted({
       challengeId: String(challengeId),
       orgId: String(orgId),
-      actingManagerId: String(actingManagerId),
-      currentEligibleManagerIds: currentEligibleManagerIds.map(String),
+      actingManagerId: verifiedManagerId,
+      currentEligibleManagerIds: verifiedEligibleIds,
     });
 
     if (!result.ok) {
@@ -391,14 +414,14 @@ export function createApiApp() {
   });
 
   // 4. Employee Verifies PIN -> Atomic Consumption + Server Timestamped Session Receipt
-  app.post('/api/managerkey/verify-pin', requireFirebaseAuth, (req: AuthedRequest, res) => {
+  app.post('/api/managerkey/verify-pin', requireFirebaseAuth, async (req: AuthedRequest, res) => {
     const { challengeId, orgId, employeeId, workspaceId, pin } = req.body ?? {};
     if (!challengeId || !orgId || !employeeId || !workspaceId || !pin) {
       res.status(400).json({ error: 'Missing required PIN verification parameters.' });
       return;
     }
 
-    const result = sharedManagerKeyVault.verifyEmployeePin({
+    const result = await sharedManagerKeyVault.verifyEmployeePinPersisted({
       challengeId: String(challengeId),
       orgId: String(orgId),
       employeeId: String(employeeId),
@@ -577,7 +600,19 @@ export function createApiApp() {
 
   // 7. Crew Copilot AI — Ask Crew (Fixed Allowlist of Intents + Injection Guard)
   app.post('/api/ai/ask-crew', requireFirebaseAuth, async (req: AuthedRequest, res) => {
-    const { question, evidence } = req.body ?? {};
+    const { question, evidence: clientEvidence, orgId } = req.body ?? {};
+    let evidence = clientEvidence;
+    if (orgId && getAdminFirestore()) {
+      try {
+        const scoped = await fetchScopedAiEvidence(req.authUser!.uid, String(orgId));
+        if (scoped) {
+          evidence = scoped;
+        }
+      } catch {
+        res.status(403).json({ error: 'Not authorized to query this organization.' });
+        return;
+      }
+    }
     const q = String(question || '').trim();
     if (!q || q.length > 300) {
       res.status(400).json({ error: 'Ask a concise operational question (1-300 characters).' });
@@ -878,7 +913,19 @@ export function createApiApp() {
 
   // 9. AI-04: Workplace Knowledge Assistant (ACL-filtered Resource Q&A)
   app.post('/api/ai/knowledge-ask', requireFirebaseAuth, async (req: AuthedRequest, res) => {
-    const { question, resources } = req.body ?? {};
+    const { question, resources: clientResources, orgId } = req.body ?? {};
+    let resources = clientResources;
+    if (orgId && getAdminFirestore()) {
+      try {
+        const scoped = await fetchScopedAiEvidence(req.authUser!.uid, String(orgId));
+        if (scoped) {
+          resources = scoped.resources;
+        }
+      } catch {
+        res.status(403).json({ error: 'Not authorized to query knowledge resources for this organization.' });
+        return;
+      }
+    }
     const q = String(question || '').trim().slice(0, 300);
     if (!q) {
       res.status(400).json({ error: 'Question is required.' });
