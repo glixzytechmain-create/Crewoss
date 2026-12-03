@@ -48,6 +48,7 @@ import type {
   LeaveRequest,
   ManagerKeyRequest,
   MemberPermission,
+  NotificationItem,
   Organization,
   OrgInvite,
   OrgMember,
@@ -159,6 +160,7 @@ interface CrewOSContextValue {
   pulseEntries: PulseEntry[];
   skills: SkillRecord[];
   kudos: KudoEntry[];
+  notifications: NotificationItem[];
   tasks: Task[];
   channels: Channel[];
   resources: WorkstationResource[];
@@ -427,6 +429,14 @@ interface CrewOSContextValue {
     category: KudoEntry['category'];
     message: string;
   }) => Promise<{ ok: boolean; error?: string }>;
+  createNotification: (params: {
+    recipientMemberId: string;
+    type: NotificationItem['type'];
+    title: string;
+    summary: string;
+    linkTo?: string;
+  }) => Promise<void>;
+  markNotificationRead: (notificationId: string) => Promise<void>;
 
   // Tasks
   createTask: (params: {
@@ -618,6 +628,7 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
   const [pulseEntries, setPulseEntries] = useState<PulseEntry[]>([]);
   const [skills, setSkills] = useState<SkillRecord[]>([]);
   const [kudos, setKudos] = useState<KudoEntry[]>([]);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [channels, setChannels] = useState<Channel[]>([]);
   const [resources, setResources] = useState<WorkstationResource[]>([]);
@@ -989,6 +1000,29 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
       (err) => {
         if (!auth.currentUser) return;
         console.warn('Pulse listener warning:', err.message);
+      },
+    );
+    return () => unsub();
+  }, [authReady, user, verifiedOrgId, actingMember]);
+
+  useEffect(() => {
+    if (!authReady || !user || !verifiedOrgId || !actingMember) {
+      setNotifications([]);
+      return;
+    }
+    const q = query(
+      collection(db, `orgs/${verifiedOrgId}/notifications`),
+      where('orgId', '==', verifiedOrgId),
+      where('recipientMemberId', '==', actingMember.id),
+    );
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        setNotifications(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<NotificationItem, 'id'>) })));
+      },
+      (err) => {
+        if (!auth.currentUser) return;
+        console.warn('Notifications listener warning:', err.message);
       },
     );
     return () => unsub();
@@ -3759,6 +3793,49 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
     [actingMember, activeOrgId, members],
   );
 
+  const createNotification = useCallback(
+    async (params: {
+      recipientMemberId: string;
+      type: NotificationItem['type'];
+      title: string;
+      summary: string;
+      linkTo?: string;
+    }) => {
+      if (!activeOrgId || !params.recipientMemberId) return;
+      const notifId = makeId('notif');
+      const path = `orgs/${activeOrgId}/notifications/${notifId}`;
+      try {
+        await setDoc(doc(db, path), {
+          id: notifId,
+          orgId: activeOrgId,
+          recipientMemberId: params.recipientMemberId,
+          type: params.type,
+          title: params.title.trim().slice(0, 120),
+          summary: params.summary.trim().slice(0, 300),
+          ...(params.linkTo ? { linkTo: params.linkTo.slice(0, 200) } : {}),
+          read: false,
+          createdAt: serverTimestamp(),
+        });
+      } catch (err) {
+        console.warn('Notification create warning:', err);
+      }
+    },
+    [activeOrgId],
+  );
+
+  const markNotificationRead = useCallback(
+    async (notificationId: string) => {
+      if (!activeOrgId) return;
+      const path = `orgs/${activeOrgId}/notifications/${notificationId}`;
+      try {
+        await updateDoc(doc(db, path), { read: true });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, path);
+      }
+    },
+    [activeOrgId],
+  );
+
   const reportBrokenResource = useCallback(
     async (resourceId: string) => {
       if (!activeOrgId) return;
@@ -3814,6 +3891,7 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
     pulseEntries,
     skills,
     kudos,
+    notifications,
     tasks,
     channels,
     resources,
@@ -3874,6 +3952,8 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
     addSelfReportedSkill,
     verifySkill,
     sendKudo,
+    createNotification,
+    markNotificationRead,
     createTask,
     updateTaskProgress,
     canModerateChannel,

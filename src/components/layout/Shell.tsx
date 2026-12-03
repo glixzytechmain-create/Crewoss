@@ -1,7 +1,7 @@
 import { useState } from 'react'
-import { NavLink, Outlet, Link, useLocation } from 'react-router'
+import { NavLink, Outlet, Link, useLocation, useNavigate } from 'react-router'
 import { motion, AnimatePresence } from 'motion/react'
-import { LogOut, MoreHorizontal, X } from 'lucide-react'
+import { Bell, LogOut, MoreHorizontal, X } from 'lucide-react'
 import { NAV, type Surface } from './nav'
 import { cn } from '@/lib/utils'
 import { Logo } from '@/components/ui/Logo'
@@ -12,17 +12,23 @@ const LABEL: Record<Surface, string> = { app: 'Crew', manager: 'Manager', admin:
 export default function Shell({ surface }: { surface: Surface }) {
   const items = NAV[surface]
   const loc = useLocation()
+  const navigate = useNavigate()
   const mobileItems = items.slice(0, 4)
   const overflowItems = items.slice(4)
   const [moreOpen, setMoreOpen] = useState(false)
+  const [notifOpen, setNotifOpen] = useState(false)
 
   const {
     org,
     actingMember,
     isAdmin,
     hasAnyDelegatedPerks,
+    notifications,
+    markNotificationRead,
     logout,
   } = useCrewOS()
+
+  const unreadCount = notifications.filter((n) => !n.read).length
 
   const allowedSurfaces: Surface[] = isAdmin
     ? ['app', 'manager', 'admin']
@@ -88,16 +94,71 @@ export default function Shell({ surface }: { surface: Surface }) {
                 </div>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={logout}
-              title="Sign out"
-              aria-label="Sign out"
-              className="p-1.5 text-muted hover:text-ink"
-            >
-              <LogOut className="size-4" />
-            </button>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setNotifOpen((v) => !v)}
+                title="Notifications"
+                aria-label="Notifications"
+                className="relative p-1.5 text-muted hover:text-ink"
+              >
+                <Bell className="size-4" />
+                {unreadCount > 0 && (
+                  <span className="absolute right-0.5 top-0.5 flex size-3.5 items-center justify-center rounded-full bg-orange font-mono text-[8px] text-white">
+                    {unreadCount}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={logout}
+                title="Sign out"
+                aria-label="Sign out"
+                className="p-1.5 text-muted hover:text-ink"
+              >
+                <LogOut className="size-4" />
+              </button>
+            </div>
           </div>
+
+          {notifOpen && (
+            <div className="border border-rule bg-white p-2.5 space-y-2 max-h-56 overflow-y-auto">
+              <div className="flex items-center justify-between">
+                <span className="mono-label !text-[9px]">Inbox ({unreadCount} unread)</span>
+                <button
+                  type="button"
+                  onClick={() => setNotifOpen(false)}
+                  className="font-mono text-[9px] uppercase text-muted hover:text-ink"
+                >
+                  Close
+                </button>
+              </div>
+              {notifications.length === 0 ? (
+                <p className="text-[11px] text-muted">No notifications yet.</p>
+              ) : (
+                <ul className="divide-y divide-rule">
+                  {notifications.slice(0, 6).map((n) => (
+                    <li key={n.id} className="py-1.5">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (!n.read) await markNotificationRead(n.id)
+                          if (n.linkTo) navigate(n.linkTo)
+                          setNotifOpen(false)
+                        }}
+                        className="w-full text-left"
+                      >
+                        <div className={cn('text-[11px]', n.read ? 'text-muted' : 'font-semibold text-ink')}>
+                          {n.title}
+                        </div>
+                        <div className="truncate text-[10px] text-muted">{n.summary}</div>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
 
           {allowedSurfaces.length > 1 && (
             <div

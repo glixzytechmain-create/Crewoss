@@ -205,9 +205,36 @@ function buildDeterministicShiftBrief(input: {
 // ---------------------------------------------------------------------------
 // Express Application Setup
 // ---------------------------------------------------------------------------
+function createRateLimiter(windowMs: number, maxRequests: number) {
+  const buckets = new Map<string, { count: number; resetAt: number }>();
+  return (req: AuthedRequest, res: express.Response, next: express.NextFunction) => {
+    const key = `${req.path}:${req.uid || req.ip || 'anon'}`;
+    const now = Date.now();
+    const existing = buckets.get(key);
+    if (!existing || now > existing.resetAt) {
+      buckets.set(key, { count: 1, resetAt: now + windowMs });
+      next();
+      return;
+    }
+    if (existing.count >= maxRequests) {
+      res.status(429).json({ error: 'Too many requests. Please wait a moment and try again.' });
+      return;
+    }
+    existing.count += 1;
+    next();
+  };
+}
+
 export async function startServer() {
   const app = express();
   app.use(express.json({ limit: '512kb' }));
+
+  const pinLimiter = createRateLimiter(60_000, 20);
+  const inviteLimiter = createRateLimiter(60_000, 15);
+  const aiLimiter = createRateLimiter(60_000, 25);
+  app.use('/api/managerkey', pinLimiter);
+  app.use('/api/invites', inviteLimiter);
+  app.use('/api/ai', aiLimiter);
 
   // Health probe
   app.get('/api/health', (_req, res) => {

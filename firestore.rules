@@ -617,6 +617,19 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidNotification(data, orgId, notificationId) {
+      return data.keys().size() <= 15
+        && data.id == notificationId
+        && data.orgId == orgId
+        && isValidString(data.recipientMemberId, 1, 128)
+        && data.type in ['managerkey', 'attendance', 'leave', 'shift', 'task', 'incident', 'ai']
+        && isValidString(data.title, 1, 120)
+        && isValidString(data.summary, 1, 300)
+        && (!('linkTo' in data) || isValidString(data.linkTo, 0, 200))
+        && data.read is bool
+        && data.createdAt is timestamp;
+    }
+
     // -------------------------------------------------------------------------
     // Collection Match Blocks (Exhaustive Coverage)
     // -------------------------------------------------------------------------
@@ -993,6 +1006,15 @@ service cloud.firestore {
         allow list: if hasActiveOrgAccess(orgId) && resource.data.orgId == orgId;
         allow create: if isValidId(orgId) && isValidId(kudoId) && hasActiveOrgAccess(orgId) && isValidKudo(incoming(), orgId, kudoId) && incoming().fromMemberId == getMemberId(orgId) && incoming().toMemberId != getMemberId(orgId) && incoming().createdAt == request.time;
         allow update, delete: if false;
+      }
+
+      // Member Notifications (Recipient-Scoped Read + Mark-as-Read Only)
+      match /notifications/{notificationId} {
+        allow get: if isValidId(orgId) && isValidId(notificationId) && hasActiveOrgAccess(orgId) && resource.data.recipientMemberId == getMemberId(orgId);
+        allow list: if hasActiveOrgAccess(orgId) && resource.data.orgId == orgId && resource.data.recipientMemberId == getMemberId(orgId);
+        allow create: if isValidId(orgId) && isValidId(notificationId) && hasActiveOrgAccess(orgId) && isValidNotification(incoming(), orgId, notificationId) && incoming().read == false && incoming().createdAt == request.time;
+        allow update: if isValidId(orgId) && isValidId(notificationId) && hasActiveOrgAccess(orgId) && isValidNotification(incoming(), orgId, notificationId) && resource.data.recipientMemberId == getMemberId(orgId) && incoming().id == existing().id && incoming().orgId == existing().orgId && incoming().recipientMemberId == existing().recipientMemberId && incoming().createdAt == existing().createdAt && incoming().diff(existing()).affectedKeys().hasOnly(['read']) && incoming().read is bool;
+        allow delete: if false;
       }
     }
   }

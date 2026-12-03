@@ -575,3 +575,15 @@ export interface KudoEntry {
   message: string;
   createdAt?: unknown;
 }
+
+export interface NotificationItem {
+  id: string;
+  orgId: string;
+  recipientMemberId: string;
+  type: 'managerkey' | 'attendance' | 'leave' | 'shift' | 'task' | 'incident' | 'ai';
+  title: string;
+  summary: string;
+  linkTo?: string;
+  read: boolean;
+  createdAt?: unknown;
+}
