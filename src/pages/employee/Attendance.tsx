@@ -133,6 +133,12 @@ export default function Attendance() {
   const [shiftIntent, setShiftIntent] = useState('')
   const [wrapUpNote, setWrapUpNote] = useState('')
   const [pingNote, setPingNote] = useState('')
+  const [confirmClockOut, setConfirmClockOut] = useState(false)
+  const [pendingGeoForClockOut, setPendingGeoForClockOut] = useState<{
+    distanceMeters?: number
+    accuracyMeters?: number
+    serverTimestampIso?: string
+  } | null>(null)
   const [nowTick, setNowTick] = useState(() => Date.now())
 
   const memberWorkMode = actingMember?.workMode ?? 'onsite'
@@ -268,30 +274,13 @@ export default function Attendance() {
         attestationToken: geoJson.attestationToken,
       })
 
-      if (intent === 'clock_out' && org?.requirePinOnClockOut === false && activeSession) {
-        const nowIso = geoJson.serverTimestampIso || new Date().toISOString()
-        await updateAttendanceSession(activeSession.id, {
-          status: 'checked_out',
-          clockOutAt: nowIso,
-        })
-        await recordAttendanceEvent({
-          sessionId: activeSession.id,
-          employeeId: actingMember.id,
-          workspaceId: activeWorkspace.id,
-          eventType: 'clock_out',
+      if (intent === 'clock_out' && activeSession) {
+        setPendingGeoForClockOut({
           distanceMeters: geoJson.distanceMeters,
           accuracyMeters,
-          serverTimestampIso: nowIso,
+          serverTimestampIso: geoJson.serverTimestampIso || new Date().toISOString(),
         })
-        setLastReceipt({
-          eventId: activeSession.id.slice(0, 8).toUpperCase(),
-          site: activeWorkspace.name,
-          issuer: 'Geofence verified',
-          distance: `${Math.round(geoJson.distanceMeters ?? 0)} m`,
-          timestamp: formatClock(nowIso),
-          intent: 'clock_out',
-        })
-        setStep('done')
+        setConfirmClockOut(true)
         setBusy(false)
         return
       }
@@ -479,6 +468,51 @@ export default function Attendance() {
     }
   }
 
+  async function finalizeClockOut() {
+    if (!actingMember || !activeSession || !activeWorkspace) return
+    setBusy(true)
+    setError(null)
+    try {
+      const nowIso = pendingGeoForClockOut?.serverTimestampIso || new Date().toISOString()
+      const isRemote = effectiveWorkMode === 'remote'
+      await updateAttendanceSession(activeSession.id, {
+        status: 'checked_out',
+        clockOutAt: nowIso,
+        ...(isRemote && wrapUpNote.trim() ? { wrapUpNote: wrapUpNote.trim() } : {}),
+      })
+      await recordAttendanceEvent({
+        sessionId: activeSession.id,
+        employeeId: actingMember.id,
+        workspaceId: activeWorkspace.id,
+        eventType: 'clock_out',
+        ...(isRemote && wrapUpNote.trim() ? { reason: `Remote wrap-up: ${wrapUpNote.trim()}` } : {}),
+        ...(pendingGeoForClockOut?.distanceMeters !== undefined
+          ? { distanceMeters: pendingGeoForClockOut.distanceMeters }
+          : {}),
+        ...(pendingGeoForClockOut?.accuracyMeters !== undefined
+          ? { accuracyMeters: pendingGeoForClockOut.accuracyMeters }
+          : {}),
+        serverTimestampIso: nowIso,
+      })
+      setLastReceipt({
+        eventId: activeSession.id.slice(0, 8).toUpperCase(),
+        site: isRemote ? `${activeWorkspace.name} (Remote)` : activeWorkspace.name,
+        issuer: isRemote ? 'Remote Wrap-Up' : 'Geofence verified (No PIN)',
+        distance: isRemote ? 'Remote' : `${Math.round(pendingGeoForClockOut?.distanceMeters ?? 0)} m`,
+        timestamp: formatClock(nowIso),
+        intent: 'clock_out',
+      })
+      setWrapUpNote('')
+      setConfirmClockOut(false)
+      setPendingGeoForClockOut(null)
+      setStep('done')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Clock-out failed.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function handleRemoteCheckInOrOut() {
     if (!actingMember || !activeWorkspace) return
     setError(null)
@@ -492,74 +526,52 @@ export default function Attendance() {
         setError('Enter your Shift Kickoff Intent (what tasks/goals you are tackling today).')
         return
       }
-    } else if (wrapUpNote.trim().length < 5) {
-      setError('Enter a brief Shift Wrap-Up note before clocking out.')
+    } else {
+      if (wrapUpNote.trim().length < 5) {
+        setError('Enter a brief Shift Wrap-Up note before clocking out.')
+        return
+      }
+      setConfirmClockOut(true)
       return
     }
 
     setBusy(true)
     try {
       const nowIso = new Date().toISOString()
-      if (intent === 'clock_in') {
-        const win = getWindowStatus()
-        const sessionId = `att_${Date.now().toString(36)}`
-        await createAttendanceSession({
-          id: sessionId,
-          orgId: org?.id ?? actingMember.orgId,
-          employeeId: actingMember.id,
-          workspaceId: activeWorkspace.id,
-          shiftId: todayShift?.id,
-          status: 'checked_in',
-          clockInAt: nowIso,
-          breakMinutes: 0,
-          verificationMethod: 'remote_checkin',
-          workMode: 'remote',
-          shiftIntent: shiftIntent.trim(),
-          dayClassification: win.isHalfDay ? 'half_day' : 'full_day',
-        })
-        await recordAttendanceEvent({
-          sessionId,
-          employeeId: actingMember.id,
-          workspaceId: activeWorkspace.id,
-          eventType: 'clock_in',
-          reason: `Remote kickoff: ${shiftIntent.trim()}`,
-          serverTimestampIso: nowIso,
-        })
-        setLastReceipt({
-          eventId: sessionId.slice(0, 8).toUpperCase(),
-          site: `${activeWorkspace.name} (Remote)`,
-          issuer: 'Remote Kickoff',
-          distance: 'Remote',
-          timestamp: formatClock(nowIso),
-          intent: 'clock_in',
-        })
-        setShiftIntent('')
-        setStep('done')
-      } else if (activeSession) {
-        await updateAttendanceSession(activeSession.id, {
-          status: 'checked_out',
-          clockOutAt: nowIso,
-          wrapUpNote: wrapUpNote.trim(),
-        })
-        await recordAttendanceEvent({
-          sessionId: activeSession.id,
-          employeeId: actingMember.id,
-          workspaceId: activeWorkspace.id,
-          eventType: 'clock_out',
-          reason: `Remote wrap-up: ${wrapUpNote.trim()}`,
-          serverTimestampIso: nowIso,
-        })
-        setLastReceipt({
-          eventId: activeSession.id.slice(0, 8).toUpperCase(),
-          site: `${activeWorkspace.name} (Remote)`,
-          issuer: 'Remote Wrap-Up',
-          distance: 'Remote',
-          timestamp: formatClock(nowIso),
-          intent: 'clock_out',
-        })
-        setWrapUpNote('')
-        setStep('done')
-      }
+      const win = getWindowStatus()
+      const sessionId = `att_${Date.now().toString(36)}`
+      await createAttendanceSession({
+        id: sessionId,
+        orgId: org?.id ?? actingMember.orgId,
+        employeeId: actingMember.id,
+        workspaceId: activeWorkspace.id,
+        shiftId: todayShift?.id,
+        status: 'checked_in',
+        clockInAt: nowIso,
+        breakMinutes: 0,
+        verificationMethod: 'remote_checkin',
+        workMode: 'remote',
+        shiftIntent: shiftIntent.trim(),
+        dayClassification: win.isHalfDay ? 'half_day' : 'full_day',
+      })
+      await recordAttendanceEvent({
+        sessionId,
+        employeeId: actingMember.id,
+        workspaceId: activeWorkspace.id,
+        eventType: 'clock_in',
+        reason: `Remote kickoff: ${shiftIntent.trim()}`,
+        serverTimestampIso: nowIso,
+      })
+      setLastReceipt({
+        eventId: sessionId.slice(0, 8).toUpperCase(),
+        site: `${activeWorkspace.name} (Remote)`,
+        issuer: 'Remote Kickoff',
+        distance: 'Remote',
+        timestamp: formatClock(nowIso),
+        intent: 'clock_in',
+      })
+      setShiftIntent('')
+      setStep('done')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Remote check-in failed.')
     } finally {
@@ -868,18 +880,47 @@ export default function Attendance() {
                       <p className="border border-red/30 bg-red/5 px-3 py-2 text-[12px] text-red">{error}</p>
                     )}
 
-                    <button
-                      type="button"
-                      disabled={busy || !activeWorkspace}
-                      onClick={() => void handleRemoteCheckInOrOut()}
-                      className="inline-flex h-11 w-full items-center justify-center gap-2 bg-ink text-sm font-medium text-paper transition-colors hover:bg-orange disabled:opacity-50"
-                    >
-                      {busy
-                        ? 'Submitting…'
-                        : intent === 'clock_in'
-                          ? 'Submit Kickoff & Clock In (Remote)'
-                          : 'Submit Wrap-Up & Clock Out'}
-                    </button>
+                    {confirmClockOut ? (
+                      <div className="border-2 border-orange bg-orange/5 p-4 space-y-3">
+                        <div className="text-[13px] font-semibold text-ink">
+                          Are you sure you want to clock out?
+                        </div>
+                        <p className="text-[12px] text-ink-2">
+                          This will end your active shift at {activeWorkspace?.name} (no Manager PIN required).
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void finalizeClockOut()}
+                            className="inline-flex h-10 items-center justify-center gap-2 bg-ink px-5 font-mono text-[10px] uppercase tracking-[0.08em] text-paper hover:bg-orange disabled:opacity-50"
+                          >
+                            {busy ? 'Clocking out…' : 'Yes, Confirm Clock Out'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => setConfirmClockOut(false)}
+                            className="inline-flex h-10 items-center justify-center border border-rule bg-paper px-4 font-mono text-[10px] uppercase text-muted hover:text-ink"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={busy || !activeWorkspace}
+                        onClick={() => void handleRemoteCheckInOrOut()}
+                        className="inline-flex h-11 w-full items-center justify-center gap-2 bg-ink text-sm font-medium text-paper transition-colors hover:bg-orange disabled:opacity-50"
+                      >
+                        {busy
+                          ? 'Submitting…'
+                          : intent === 'clock_in'
+                            ? 'Submit Kickoff & Clock In (Remote)'
+                            : 'Submit Wrap-Up & Clock Out'}
+                      </button>
+                    )}
                   </div>
                 ) : (
                   <>
@@ -919,7 +960,9 @@ export default function Attendance() {
                     </span>
                   </div>
                   <div className="mt-1 font-mono text-[10px] text-muted">
-                    Your manager receives a single-use 60s ManagerKey PIN once GPS is inside the perimeter.
+                    {intent === 'clock_out'
+                      ? 'Clock-out verifies your geofence and asks for a one-time confirmation (no Manager PIN required).'
+                      : 'Your manager receives a single-use 60s ManagerKey PIN once GPS is inside the perimeter.'}
                   </div>
                 </div>
 
@@ -927,22 +970,56 @@ export default function Attendance() {
                   <p className="mt-3 border border-red/30 bg-red/5 px-3 py-2 text-[12px] text-red">{error}</p>
                 )}
 
-                    <button
-                      type="button"
-                      disabled={busy || !activeWorkspace}
-                      onClick={() => void handleVerifyLocationAndRequestKey()}
-                      className="mt-4 inline-flex h-11 w-full items-center justify-center gap-2 bg-ink text-sm font-medium text-paper transition-colors hover:bg-orange disabled:opacity-50"
-                    >
-                      {busy ? (
-                        <>
-                          <RefreshCw className="size-4 animate-spin" /> Checking GPS &amp; requesting ManagerKey…
-                        </>
-                      ) : (
-                        <>
-                          Verify GPS &amp; request ManagerKey <ArrowRight className="size-4" />
-                        </>
-                      )}
-                    </button>
+                {confirmClockOut ? (
+                  <div className="mt-4 border-2 border-orange bg-orange/5 p-4 space-y-3">
+                    <div className="text-[13px] font-semibold text-ink">
+                      Are you sure you want to clock out?
+                    </div>
+                    <p className="text-[12px] text-ink-2">
+                      Geofence verified ({Math.round(pendingGeoForClockOut?.distanceMeters ?? 0)} m). Confirming will end your active shift at {activeWorkspace?.name}.
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void finalizeClockOut()}
+                        className="inline-flex h-10 items-center justify-center gap-2 bg-ink px-5 font-mono text-[10px] uppercase tracking-[0.08em] text-paper hover:bg-orange disabled:opacity-50"
+                      >
+                        {busy ? 'Clocking out…' : 'Yes, Confirm Clock Out'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => {
+                          setConfirmClockOut(false)
+                          setPendingGeoForClockOut(null)
+                        }}
+                        className="inline-flex h-10 items-center justify-center border border-rule bg-paper px-4 font-mono text-[10px] uppercase text-muted hover:text-ink"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={busy || !activeWorkspace}
+                    onClick={() => void handleVerifyLocationAndRequestKey()}
+                    className="mt-4 inline-flex h-11 w-full items-center justify-center gap-2 bg-ink text-sm font-medium text-paper transition-colors hover:bg-orange disabled:opacity-50"
+                  >
+                    {busy ? (
+                      <>
+                        <RefreshCw className="size-4 animate-spin" />{' '}
+                        {intent === 'clock_out' ? 'Verifying GPS for clock-out…' : 'Checking GPS & requesting ManagerKey…'}
+                      </>
+                    ) : (
+                      <>
+                        {intent === 'clock_out' ? 'Verify GPS & Clock Out' : 'Verify GPS & request ManagerKey'}{' '}
+                        <ArrowRight className="size-4" />
+                      </>
+                    )}
+                  </button>
+                )}
                   </>
                 )}
               </div>
