@@ -46,6 +46,73 @@ function PageFallback() {
   );
 }
 
+function InviteAcceptGate() {
+  const { user, pendingInviteFromUrl, acceptInvite, clearPendingInviteFromUrl } = useCrewOS();
+  const [fullName, setFullName] = React.useState(user?.displayName ?? '');
+  const [title, setTitle] = React.useState('Crew Member');
+  const [busy, setBusy] = React.useState(false);
+  const [err, setErr] = React.useState<string | null>(null);
+
+  if (!pendingInviteFromUrl) return null;
+
+  return (
+    <div className="min-h-screen bg-paper text-ink flex items-center justify-center p-6">
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (!fullName.trim()) return;
+          setBusy(true);
+          setErr(null);
+          const res = await acceptInvite({
+            orgId: pendingInviteFromUrl.orgId,
+            inviteId: pendingInviteFromUrl.inviteId,
+            rawToken: pendingInviteFromUrl.rawToken,
+            fullName: fullName.trim(),
+            title: title.trim() || 'Crew Member',
+          });
+          setBusy(false);
+          if (!res.ok) setErr(res.error || 'Unable to accept invite.');
+        }}
+        className="docket p-6 max-w-md w-full space-y-4"
+      >
+        <div className="font-mono text-[10px] uppercase tracking-[0.1em] text-orange">Organization Invitation</div>
+        <h2 className="font-display text-xl font-bold">Complete your profile to join</h2>
+        <input
+          type="text"
+          value={fullName}
+          onChange={(e) => setFullName(e.target.value)}
+          placeholder="Your full name"
+          className="min-h-[42px] w-full border border-rule bg-paper px-3 text-sm text-ink"
+        />
+        <input
+          type="text"
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          placeholder="Role title (e.g. Line Cook)"
+          className="min-h-[42px] w-full border border-rule bg-paper px-3 text-sm text-ink"
+        />
+        {err && <p className="text-xs text-red">{err}</p>}
+        <div className="flex gap-2">
+          <button
+            type="button"
+            onClick={clearPendingInviteFromUrl}
+            className="min-h-[42px] border border-rule-2 bg-white px-4 font-mono text-[10px] uppercase text-muted hover:text-ink"
+          >
+            Dismiss
+          </button>
+          <button
+            type="submit"
+            disabled={busy || !fullName.trim()}
+            className="min-h-[42px] flex-1 bg-ink px-4 font-mono text-[10px] uppercase tracking-[0.08em] text-paper hover:bg-orange disabled:opacity-50"
+          >
+            {busy ? 'Joining…' : 'Accept Invite & Join'}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
 function ProtectedSurface({
   requiredSurface,
   children,
@@ -62,6 +129,7 @@ function ProtectedSurface({
     userOrgs,
     activeOrgId,
     needsDepartmentSession,
+    pendingInviteFromUrl,
     showOrgOnboarding,
     org,
     actingMember,
@@ -83,6 +151,10 @@ function ProtectedSurface({
 
   if (!user) {
     return <AuthPortal />;
+  }
+
+  if (pendingInviteFromUrl) {
+    return <InviteAcceptGate />;
   }
 
   if (showOrgOnboarding || (userOrgs.length === 0 && !activeOrgId)) {

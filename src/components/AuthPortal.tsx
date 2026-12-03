@@ -25,6 +25,7 @@ type AdminAuthMode = 'login' | 'signup';
 
 export function AuthPortal() {
   const {
+    pendingInviteFromUrl,
     loginAdminWithGoogle,
     loginAdminWithEmail,
     signUpAdminWithEmailFlow,
@@ -160,6 +161,17 @@ export function AuthPortal() {
 
         {/* Right Auth Docket */}
         <div className="lg:col-span-7 docket p-6 sm:p-8 space-y-6">
+          {pendingInviteFromUrl && (
+            <div className="border border-orange/40 bg-orange/5 px-4 py-3 text-xs text-ink">
+              <div className="font-mono uppercase tracking-[0.08em] text-orange font-semibold">
+                Organization Invite Ready
+              </div>
+              <p className="mt-1 text-muted">
+                Sign in or create an account via the <strong>Admin Portal</strong> tab (Email or Google) to accept
+                your organization invitation.
+              </p>
+            </div>
+          )}
           {/* Door Switcher */}
           <div className="grid grid-cols-2 border border-rule bg-paper-2 p-1 rounded-[var(--radius-sharp)]">
             <button
