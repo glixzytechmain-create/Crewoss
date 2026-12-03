@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Award, Check, HeartHandshake, Smile } from 'lucide-react'
+import { Award, Check, HeartHandshake, MapPin, Smile, X } from 'lucide-react'
 import { PageHeader, SectionCard, Stat } from '@/components/ui/PageHeader'
 import { StatusDot, Tag } from '@/components/ui/StatusDot'
 import { useCrewOS } from '@/context/CrewOSContext'
@@ -24,10 +24,32 @@ function formatClock(iso?: string): string {
 }
 
 export default function Team() {
-  const { members, workspaces, shifts, attendanceSessions, leaveRequests, pulseEntries, skills, kudos, verifySkill } =
-    useCrewOS()
+  const {
+    actingMember,
+    isAdmin,
+    hasPerk,
+    members,
+    workspaces,
+    departments,
+    shifts,
+    attendanceSessions,
+    leaveRequests,
+    pulseEntries,
+    skills,
+    kudos,
+    verifySkill,
+    updateMemberAssignments,
+  } = useCrewOS()
   const [siteFilter, setSiteFilter] = useState<string>('all')
   const [tab, setTab] = useState<'directory' | 'culture'>('directory')
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [editWsIds, setEditWsIds] = useState<string[]>([])
+  const [editDeptIds, setEditDeptIds] = useState<string[]>([])
+  const [editWinStart, setEditWinStart] = useState('')
+  const [editWinEnd, setEditWinEnd] = useState('')
+  const [savingAccess, setSavingAccess] = useState(false)
+
+  const canManageAttendanceAccess = isAdmin || hasPerk('manage_shifts')
 
   const memberMap = useMemo(() => new Map(members.map((m) => [m.id, m])), [members])
   const pendingSkills = useMemo(() => skills.filter((s) => s.status === 'self_reported'), [skills])
@@ -148,6 +170,7 @@ export default function Team() {
       </div>
 
       {tab === 'directory' ? (
+        <>
         <SectionCard
           title={`Crew · ${siteFilter === 'all' ? 'All sites' : workspaceMap.get(siteFilter)?.name ?? 'Site'}`}
           bodyClassName="overflow-x-auto"
@@ -155,7 +178,7 @@ export default function Team() {
         <table className="w-full min-w-[620px] text-left">
           <thead>
             <tr className="border-b border-rule bg-paper-2">
-              {['Name', 'Role', 'Site', 'Today Shift', 'Status', 'In'].map((h) => (
+              {['Name', 'Role', 'Eligible Sites & Window', 'Today Shift', 'Status', 'In', ...(canManageAttendanceAccess ? ['Access'] : [])].map((h) => (
                 <th key={h} className="px-3 py-2 font-mono text-[9px] uppercase tracking-[0.1em] text-muted">
                   {h}
                 </th>
@@ -200,7 +223,14 @@ export default function Team() {
                     </div>
                   </td>
                   <td className="px-3 py-2.5 text-[12px] text-muted">{m.title}</td>
-                  <td className="px-3 py-2.5 text-[12px] text-muted">{primaryWs?.name ?? '—'}</td>
+                  <td className="px-3 py-2.5 text-[12px] text-muted">
+                    <div>{primaryWs?.name ?? '—'}{m.workspaceIds.length > 1 ? ` +${m.workspaceIds.length - 1}` : ''}</div>
+                    {m.attendanceWindowStart && m.attendanceWindowEnd && (
+                      <div className="font-mono text-[10px] text-orange">
+                        {m.attendanceWindowStart}–{m.attendanceWindowEnd}
+                      </div>
+                    )}
+                  </td>
                   <td className="whitespace-nowrap px-3 py-2.5 font-mono text-[10px] text-muted">
                     {sh ? `${sh.startTime}–${sh.endTime}` : '—'}
                   </td>
@@ -212,12 +242,149 @@ export default function Team() {
                   <td className="px-3 py-2.5 font-mono text-[10px] text-muted">
                     {sess ? formatClock(sess.clockInAt) : '—'}
                   </td>
+                  {canManageAttendanceAccess && (
+                    <td className="px-3 py-2.5">
+                      {isAdmin || (m.id !== actingMember?.id && m.role !== 'owner' && m.role !== 'admin') ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingId(m.id)
+                            setEditWsIds(m.workspaceIds)
+                            setEditDeptIds(m.departmentIds)
+                            setEditWinStart(m.attendanceWindowStart ?? '')
+                            setEditWinEnd(m.attendanceWindowEnd ?? '')
+                          }}
+                          className="inline-flex items-center gap-1 border border-rule bg-paper px-2 py-1 font-mono text-[9px] uppercase text-ink hover:border-ink"
+                        >
+                          <MapPin className="size-3" /> Edit
+                        </button>
+                      ) : (
+                        <span className="font-mono text-[9px] uppercase text-muted">Locked</span>
+                      )}
+                    </td>
+                  )}
                 </tr>
               )
             })}
           </tbody>
         </table>
       </SectionCard>
+
+      {editingId && canManageAttendanceAccess && (
+        <SectionCard
+          title={`Attendance & Branch Access · ${memberMap.get(editingId)?.displayName ?? ''}`}
+          eyebrow="Location & time window eligibility"
+          action={
+            <button
+              type="button"
+              onClick={() => setEditingId(null)}
+              className="p-1 text-muted hover:text-ink"
+              aria-label="Close access editor"
+            >
+              <X className="size-4" />
+            </button>
+          }
+        >
+          <div className="space-y-4">
+            <div>
+              <div className="mono-label mb-1.5">Eligible workspaces &amp; branches</div>
+              <div className="flex flex-wrap gap-2">
+                {workspaces.map((ws) => {
+                  const checked = editWsIds.includes(ws.id)
+                  return (
+                    <button
+                      key={ws.id}
+                      type="button"
+                      onClick={() =>
+                        setEditWsIds((prev) => (checked ? prev.filter((id) => id !== ws.id) : [...prev, ws.id]))
+                      }
+                      className={cn(
+                        'border px-3 py-1.5 font-mono text-[11px]',
+                        checked ? 'border-ink bg-ink text-paper' : 'border-rule bg-paper text-ink-2',
+                      )}
+                    >
+                      {ws.name}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+
+            <div>
+              <div className="mono-label mb-1.5">Eligible branch departments</div>
+              <div className="flex flex-wrap gap-2">
+                {departments
+                  .filter((d) => editWsIds.length === 0 || editWsIds.includes(d.workspaceId))
+                  .map((d) => {
+                    const checked = editDeptIds.includes(d.id)
+                    return (
+                      <button
+                        key={d.id}
+                        type="button"
+                        onClick={() =>
+                          setEditDeptIds((prev) => (checked ? prev.filter((id) => id !== d.id) : [...prev, d.id]))
+                        }
+                        className={cn(
+                          'border px-3 py-1.5 font-mono text-[11px]',
+                          checked ? 'border-orange bg-orange text-paper' : 'border-rule bg-paper text-ink-2',
+                        )}
+                      >
+                        {d.name}
+                      </button>
+                    )
+                  })}
+              </div>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mono-label mb-1 block" htmlFor="att-win-start">
+                  Eligible from (HH:mm, blank = anytime)
+                </label>
+                <input
+                  id="att-win-start"
+                  type="time"
+                  value={editWinStart}
+                  onChange={(e) => setEditWinStart(e.target.value)}
+                  className="min-h-[38px] w-full border border-rule bg-paper px-3 text-[13px] text-ink"
+                />
+              </div>
+              <div>
+                <label className="mono-label mb-1 block" htmlFor="att-win-end">
+                  Eligible until (HH:mm, blank = anytime)
+                </label>
+                <input
+                  id="att-win-end"
+                  type="time"
+                  value={editWinEnd}
+                  onChange={(e) => setEditWinEnd(e.target.value)}
+                  className="min-h-[38px] w-full border border-rule bg-paper px-3 text-[13px] text-ink"
+                />
+              </div>
+            </div>
+
+            <button
+              type="button"
+              disabled={savingAccess}
+              onClick={async () => {
+                setSavingAccess(true)
+                await updateMemberAssignments(editingId, {
+                  workspaceIds: editWsIds,
+                  departmentIds: editDeptIds,
+                  attendanceWindowStart: editWinStart || '',
+                  attendanceWindowEnd: editWinEnd || '',
+                })
+                setSavingAccess(false)
+                setEditingId(null)
+              }}
+              className="min-h-[40px] bg-ink px-5 font-mono text-[10px] uppercase tracking-[0.08em] text-paper hover:bg-orange disabled:opacity-50"
+            >
+              {savingAccess ? 'Saving…' : 'Save Attendance Eligibility'}
+            </button>
+          </div>
+        </SectionCard>
+      )}
+        </>
       ) : (
       <div className="grid gap-5 lg:grid-cols-3">
         <SectionCard title="CrewPulse Trends" eyebrow="Min cohort 5">

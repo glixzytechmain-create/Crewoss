@@ -12,6 +12,7 @@ export default function AdminWorkspaces() {
   const [showCreate, setShowCreate] = useState(false)
   const [name, setName] = useState('')
   const [code, setCode] = useState('')
+  const [parentWorkspaceId, setParentWorkspaceId] = useState('')
   const [timezone, setTimezone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC')
   const [location, setLocation] = useState<WorkspaceLocationValue>({
     lat: null,
@@ -52,6 +53,7 @@ export default function AdminWorkspaces() {
         centerLat: location.lat,
         centerLng: location.lng,
         radiusMeters: location.radiusMeters,
+        ...(parentWorkspaceId ? { parentWorkspaceId } : {}),
       })
       if (res.ok) {
         toast.success(`Workspace "${name.trim()}" created`, {
@@ -59,6 +61,7 @@ export default function AdminWorkspaces() {
         })
         setName('')
         setCode('')
+        setParentWorkspaceId('')
         setLocation({ lat: null, lng: null, radiusMeters: 120, address: '' })
         setShowCreate(false)
       }
@@ -87,12 +90,12 @@ export default function AdminWorkspaces() {
       {showCreate && (
         <SectionCard title="Create workspace & geofence" eyebrow="8-digit login code auto-generated">
           <form onSubmit={(e) => void handleCreate(e)} className="space-y-4">
-            <div className="grid gap-3 sm:grid-cols-3">
+            <div className="grid gap-3 sm:grid-cols-4">
               <input
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="Site name (e.g. Downtown Kitchen)"
+                placeholder="Site / branch name"
                 className="min-h-[40px] border border-rule bg-paper px-3 text-[13px] text-ink"
               />
               <input
@@ -102,6 +105,21 @@ export default function AdminWorkspaces() {
                 placeholder="Short code (e.g. DTN)"
                 className="min-h-[40px] border border-rule bg-paper px-3 font-mono text-[13px] uppercase text-ink"
               />
+              <select
+                value={parentWorkspaceId}
+                onChange={(e) => setParentWorkspaceId(e.target.value)}
+                aria-label="Workspace or Branch of parent workspace"
+                className="min-h-[40px] border border-rule bg-paper px-3 text-[12px] text-ink"
+              >
+                <option value="">Primary Workspace</option>
+                {workspaces
+                  .filter((w) => !w.parentWorkspaceId)
+                  .map((w) => (
+                    <option key={w.id} value={w.id}>
+                      Branch of {w.name}
+                    </option>
+                  ))}
+              </select>
               <input
                 type="text"
                 value={timezone}

@@ -147,6 +147,19 @@ export default function Attendance() {
   const handleVerifyLocationAndRequestKey = async () => {
     if (!actingMember || !activeWorkspace) return
     setError(null)
+
+    if (actingMember.attendanceWindowStart && actingMember.attendanceWindowEnd) {
+      const now = new Date()
+      const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
+      const start = actingMember.attendanceWindowStart
+      const end = actingMember.attendanceWindowEnd
+      const inWindow = start <= end ? hhmm >= start && hhmm <= end : hhmm >= start || hhmm <= end
+      if (!inWindow) {
+        setError(`Attendance window restricted: eligible only between ${start} and ${end}.`)
+        return
+      }
+    }
+
     setBusy(true)
 
     try {

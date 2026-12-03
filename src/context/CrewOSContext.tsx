@@ -296,6 +296,8 @@ interface CrewOSContextValue {
         | 'chatModerationDepartmentIds'
         | 'title'
         | 'whatsappPhone'
+        | 'attendanceWindowStart'
+        | 'attendanceWindowEnd'
       >
     >
   ) => Promise<void>;
@@ -318,6 +320,7 @@ interface CrewOSContextValue {
     centerLat: number;
     centerLng: number;
     radiusMeters: number;
+    parentWorkspaceId?: string;
     extraLocations?: Array<{
       name: string;
       centerLat: number;
@@ -539,7 +542,7 @@ interface CrewOSContextValue {
   ) => Promise<void>;
   togglePinMessage: (channelId: string, messageId: string, pinned: boolean) => Promise<void>;
   moderateDeleteMessage: (channelId: string, messageId: string) => Promise<void>;
-  ensureSmartFunnelChannels: () => Promise<void>;
+  ensureSmartFunnelChannels: (silent?: boolean) => Promise<void>;
 
   // Workstation Hub Resources
   createResource: (
@@ -2366,12 +2369,19 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
           | 'chatModerationDepartmentIds'
           | 'title'
           | 'whatsappPhone'
+          | 'attendanceWindowStart'
+          | 'attendanceWindowEnd'
         >
       >
     ) => {
       if (!activeOrgId) return;
       const existing = members.find((m) => m.id === memberId);
       if (!existing) return;
+
+      if (!isAdmin && memberId === actingMember?.id) {
+        pushToast('error', 'Delegated managers cannot edit their own attendance locations or time window.');
+        return;
+      }
 
       // Hard Client Guard (mirrored in firestore.rules): Immutable Admin Immunity!
       if (!isAdmin && (existing.role === 'owner' || existing.role === 'admin')) {
@@ -2506,6 +2516,7 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
       centerLat: number;
       centerLng: number;
       radiusMeters: number;
+      parentWorkspaceId?: string;
       extraLocations?: Array<{
         name: string;
         centerLat: number;
@@ -2552,6 +2563,7 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
         timezone: params.timezone,
         operatingHours: 'Mon–Fri 08:00 – 19:00',
         emergencyInfo: 'Contact site supervisor or dial local emergency services.',
+        ...(params.parentWorkspaceId ? { parentWorkspaceId: params.parentWorkspaceId } : {}),
         status: 'active',
         geofences: [primaryZone, ...extraZones],
         createdAt: ts,
@@ -3605,24 +3617,27 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
     [activeOrgId, actingMember, channels, canModerateChannel, writeAuditLog, pushToast]
   );
 
-  const ensureSmartFunnelChannels = useCallback(async () => {
+  const ensureSmartFunnelChannels = useCallback(async (silent = false) => {
     if (!activeOrgId || !actingMember) return;
     let createdCount = 0;
     const batch = writeBatch(db);
     const ts = serverTimestamp();
 
     for (const ws of workspaces) {
-      const existsWs = channels.some((c) => c.kind === 'workspace' && c.scopeId === ws.id);
+      const targetKind = ws.parentWorkspaceId ? 'branch' : 'workspace';
+      const existsWs = channels.some((c) => c.kind === targetKind && c.scopeId === ws.id);
       if (!existsWs) {
         const chId = makeId('ch');
         batch.set(doc(db, `orgs/${activeOrgId}/channels/${chId}`), {
           id: chId,
           orgId: activeOrgId,
-          name: `${ws.code.toLowerCase()}-main-chat`,
-          kind: 'workspace',
+          name: ws.parentWorkspaceId ? `${ws.code.toLowerCase()}-branch` : `${ws.code.toLowerCase()}-workspace`,
+          kind: targetKind,
           scopeId: ws.id,
           workspaceId: ws.id,
-          description: `Main workspace chat for all staff in ${ws.name} across departments.`,
+          description: ws.parentWorkspaceId
+            ? `Branch chat for ${ws.name} staff.`
+            : `Workspace-wide chat for all staff in ${ws.name}.`,
           postRoles: ['owner', 'admin', 'manager', 'employee', 'safety_officer'],
           memberIds: [actingMember.id],
           createdAt: ts,
@@ -3643,7 +3658,7 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
           kind: 'department',
           scopeId: dept.id,
           workspaceId: dept.workspaceId,
-          description: `Department-only channel for ${dept.name} staff.`,
+          description: `Department channel for ${dept.name}.`,
           postRoles: ['owner', 'admin', 'manager', 'employee', 'safety_officer'],
           memberIds: [actingMember.id],
           createdAt: ts,
@@ -3654,11 +3669,11 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
     }
 
     if (createdCount === 0) {
-      pushToast('info', 'All workspaces and departments already have Smart Funnel channels.');
+      if (!silent) pushToast('info', 'All workspaces, branches, and departments already have channels.');
       return;
     }
     await batch.commit();
-    pushToast('success', `Synced ${createdCount} Smart Funnel channel(s).`);
+    if (!silent) pushToast('success', `Synced ${createdCount} channel(s).`);
   }, [activeOrgId, actingMember, workspaces, departments, channels, pushToast]);
 
   // Workstation Hub Resources

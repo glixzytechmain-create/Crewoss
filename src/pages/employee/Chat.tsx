@@ -10,7 +10,7 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore'
-import { Flag, Hash, ListPlus, Lock, MessageSquarePlus, Pin, Plus, Reply, Send, Settings2, Sparkles, Trash2 } from 'lucide-react'
+import { Flag, ListPlus, Lock, MessageSquarePlus, Pin, Plus, Reply, Send, Settings2, Sparkles, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { PageHeader } from '@/components/ui/PageHeader'
 import { StatusDot, Tag } from '@/components/ui/StatusDot'
@@ -89,13 +89,24 @@ export default function EmployeeChat() {
 
   const visibleChannels = useMemo(() => {
     if (!actingMember) return []
+    const myBranchIds = new Set(actingMember.workspaceIds)
+    const myParentWsIds = new Set(
+      workspaces
+        .filter((w) => myBranchIds.has(w.id) && w.parentWorkspaceId)
+        .map((w) => w.parentWorkspaceId!),
+    )
+
     return channels.filter((ch) => {
       if (isAdmin) return true
       if (ch.kind === 'announcement') return true
       if (ch.kind === 'workspace') {
-        return !ch.workspaceId || actingMember.workspaceIds.includes(ch.workspaceId)
+        return !ch.workspaceId || myBranchIds.has(ch.workspaceId) || myParentWsIds.has(ch.workspaceId)
+      }
+      if (ch.kind === 'branch') {
+        return !!ch.workspaceId && myBranchIds.has(ch.workspaceId)
       }
       if (ch.kind === 'department') {
+        const inBranch = !ch.workspaceId || myBranchIds.has(ch.workspaceId)
         const inDept = !!ch.scopeId && actingMember.departmentIds.includes(ch.scopeId)
         const isDeptMod =
           actingMember.chatModerationScope === 'entire_workspace' ||
@@ -105,11 +116,24 @@ export default function EmployeeChat() {
           (actingMember.chatModerationScope === 'custom_departments' &&
             !!ch.scopeId &&
             (actingMember.chatModerationDepartmentIds ?? []).includes(ch.scopeId))
-        return inDept || isDeptMod
+        return inBranch && (inDept || isDeptMod)
       }
       return ch.memberIds.includes(actingMember.id)
     })
-  }, [actingMember, channels, isAdmin])
+  }, [actingMember, channels, workspaces, isAdmin])
+
+  useEffect(() => {
+    if (!actingMember || (!isAdmin && !hasPerk('manage_channels'))) return
+    if (workspaces.length === 0) return
+    void ensureSmartFunnelChannels(true)
+  }, [actingMember, isAdmin, hasPerk, workspaces.length, departments.length, ensureSmartFunnelChannels])
+
+  const [chatSearch, setChatSearch] = useState('')
+  const filteredVisibleChannels = useMemo(() => {
+    const q = chatSearch.trim().toLowerCase()
+    if (!q) return visibleChannels
+    return visibleChannels.filter((c) => c.name.toLowerCase().includes(q) || c.kind.toLowerCase().includes(q))
+  }, [visibleChannels, chatSearch])
 
   const [activeId, setActiveId] = useState<string>('')
   const activeChannel: Channel | undefined = useMemo(
@@ -484,16 +508,27 @@ export default function EmployeeChat() {
         </select>
       </div>
 
-      <div className="grid gap-5 lg:grid-cols-[240px_1fr]">
+      <div className="grid gap-5 lg:grid-cols-[270px_1fr]">
         <aside className="hidden border border-rule bg-white lg:block">
-          <div className="border-b border-rule px-4 py-3">
-            <span className="mono-label">Channels</span>
+          <div className="border-b border-rule p-3 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="mono-label">Chats ({filteredVisibleChannels.length})</span>
+              <span className="font-mono text-[9px] uppercase text-green">Auto-synced</span>
+            </div>
+            <input
+              type="search"
+              value={chatSearch}
+              onChange={(e) => setChatSearch(e.target.value)}
+              placeholder="Search chats..."
+              aria-label="Search chats"
+              className="min-h-[34px] w-full border border-rule bg-paper px-2.5 text-[12px] text-ink"
+            />
           </div>
-          {visibleChannels.length === 0 ? (
-            <p className="p-4 text-[12px] text-muted">No channels available yet.</p>
+          {filteredVisibleChannels.length === 0 ? (
+            <p className="p-4 text-[12px] text-muted">No eligible chats yet.</p>
           ) : (
             <ul className="divide-y divide-rule">
-              {visibleChannels.map((c) => {
+              {filteredVisibleChannels.map((c) => {
                 const selected = c.id === activeChannel?.id
                 return (
                   <li key={c.id}>
@@ -501,22 +536,31 @@ export default function EmployeeChat() {
                       type="button"
                       onClick={() => setActiveId(c.id)}
                       className={cn(
-                        'flex w-full items-center justify-between px-4 py-3 text-left transition-colors',
+                        'flex w-full items-center justify-between px-3.5 py-3 text-left transition-colors',
                         selected ? 'bg-ink text-paper' : 'hover:bg-paper-2',
                       )}
                     >
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 text-[13px] font-medium">
-                          <Hash className={cn('size-3.5 shrink-0', selected ? 'text-orange' : 'text-muted')} />
-                          <span className="truncate">{c.name}</span>
-                        </div>
+                      <div className="flex min-w-0 items-center gap-2.5">
                         <div
                           className={cn(
-                            'mt-0.5 font-mono text-[9px] uppercase tracking-[0.1em]',
-                            selected ? 'text-paper/70' : 'text-muted',
+                            'flex size-8 shrink-0 items-center justify-center border font-mono text-[10px] uppercase',
+                            selected ? 'border-orange bg-orange text-paper' : 'border-rule bg-paper-2 text-ink',
                           )}
                         >
-                          {c.kind}
+                          {c.kind === 'direct' ? 'DM' : c.name.slice(0, 2)}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1 text-[13px] font-medium">
+                            <span className="truncate">{c.name}</span>
+                          </div>
+                          <div
+                            className={cn(
+                              'mt-0.5 font-mono text-[9px] uppercase tracking-[0.1em]',
+                              selected ? 'text-paper/70' : 'text-muted',
+                            )}
+                          >
+                            {c.kind === 'branch' ? 'Branch' : c.kind}
+                          </div>
                         </div>
                       </div>
                       {!c.postRoles.includes('employee') && (

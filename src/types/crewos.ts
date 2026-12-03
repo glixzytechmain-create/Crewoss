@@ -195,6 +195,8 @@ export interface OrgMember {
   sickLeaveBalance: number;
   personalLeaveBalance: number;
   onboardingCompleted?: boolean;
+  attendanceWindowStart?: string;
+  attendanceWindowEnd?: string;
   createdBy?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
@@ -237,6 +239,7 @@ export interface Workspace {
   siteInstructions?: string;
   operationalStatus?: 'normal' | 'restricted' | 'maintenance' | 'closed';
   imageUrl?: string;
+  parentWorkspaceId?: string;
   status: 'active' | 'inactive';
   geofences: GeofenceZone[];
   createdAt?: unknown;
@@ -406,7 +409,7 @@ export interface Channel {
   id: string;
   orgId: string;
   name: string;
-  kind: 'announcement' | 'team' | 'workspace' | 'department' | 'direct';
+  kind: 'announcement' | 'team' | 'workspace' | 'branch' | 'department' | 'direct';
   scopeId?: string;
   workspaceId?: string;
   postRoles: string[];

@@ -3,7 +3,6 @@ import { AlertTriangle, ExternalLink, Eye, Flag, MapPin, Plus, Power, Search, Sh
 import { toast } from 'sonner'
 import { PageHeader, SectionCard } from '@/components/ui/PageHeader'
 import { Tag } from '@/components/ui/StatusDot'
-import { GeofenceMap } from '@/components/product/GeofenceMap'
 import { useCrewOS } from '@/context/CrewOSContext'
 import { getAuthHeader } from '@/lib/firebase'
 import type { IncidentReport, OrgRole, Workspace, WorkstationResource } from '@/types/crewos'
@@ -14,6 +13,7 @@ export default function EmployeeWorkstation() {
     isAdmin,
     hasPerk,
     workspaces,
+    attendanceSessions,
     resources,
     incidents,
     members,
@@ -52,6 +52,20 @@ export default function EmployeeWorkstation() {
     if (!actingMember) return workspaces[0]
     return workspaces.find((w) => actingMember.workspaceIds.includes(w.id)) ?? workspaces[0]
   }, [actingMember, workspaces])
+
+  const lastAttendedWorkspace = useMemo(() => {
+    if (!actingMember) return activeWorkspace
+    const latest = [...attendanceSessions]
+      .filter((s) => s.employeeId === actingMember.id)
+      .sort((a, b) => new Date(b.clockInAt).getTime() - new Date(a.clockInAt).getTime())[0]
+    if (!latest) return activeWorkspace
+    return workspaces.find((w) => w.id === latest.workspaceId) ?? activeWorkspace
+  }, [actingMember, attendanceSessions, workspaces, activeWorkspace])
+
+  const hasRecordedAttendance = useMemo(
+    () => Boolean(actingMember && attendanceSessions.some((s) => s.employeeId === actingMember.id)),
+    [actingMember, attendanceSessions],
+  )
 
   const supervisor = useMemo(() => {
     if (!actingMember) return undefined
@@ -122,7 +136,20 @@ export default function EmployeeWorkstation() {
 
   if (!actingMember) return null
 
-  const primaryZone = activeWorkspace?.geofences?.[0]
+  const mapWorkspace = lastAttendedWorkspace ?? activeWorkspace
+  const primaryZone = mapWorkspace?.geofences?.find((g) => g.active) ?? mapWorkspace?.geofences?.[0]
+  const osmEmbedUrl = useMemo(() => {
+    if (!primaryZone) return null
+    const radius = Math.max(40, primaryZone.radiusMeters || 100)
+    const latPad = (radius * 1.9) / 111_320
+    const cosLat = Math.max(0.2, Math.cos((primaryZone.centerLat * Math.PI) / 180))
+    const lngPad = (radius * 1.9) / (111_320 * cosLat)
+    const minLng = (primaryZone.centerLng - lngPad).toFixed(6)
+    const minLat = (primaryZone.centerLat - latPad).toFixed(6)
+    const maxLng = (primaryZone.centerLng + lngPad).toFixed(6)
+    const maxLat = (primaryZone.centerLat + latPad).toFixed(6)
+    return `https://www.openstreetmap.org/export/embed.html?bbox=${minLng}%2C${minLat}%2C${maxLng}%2C${maxLat}&layer=mapnik&marker=${primaryZone.centerLat.toFixed(6)}%2C${primaryZone.centerLng.toFixed(6)}`
+  }, [primaryZone])
 
   return (
     <div className="space-y-5">
@@ -156,14 +183,21 @@ export default function EmployeeWorkstation() {
                 <span className="text-muted">Operating hours</span>
                 <span className="font-mono text-[12px] text-ink">{activeWorkspace.operatingHours || 'Standard'}</span>
               </div>
-              {primaryZone && (
-                <GeofenceMap
-                  state="inside"
-                  distance={`${primaryZone.radiusMeters} m radius`}
-                  site={activeWorkspace.name}
-                  gateLabel={primaryZone.name || 'Site perimeter'}
-                  className="mt-2 h-[155px]"
-                />
+              {primaryZone && osmEmbedUrl && (
+                <div className="mt-2 overflow-hidden border border-rule bg-paper">
+                  <div className="flex items-center justify-between border-b border-rule bg-paper-2 px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.06em] text-ink-2">
+                    <span>
+                      {hasRecordedAttendance ? 'Last attendance site' : 'Assigned site'}: {mapWorkspace?.name}
+                    </span>
+                    <span className="text-green">{primaryZone.radiusMeters}m perimeter</span>
+                  </div>
+                  <iframe
+                    title={`Map of ${mapWorkspace?.name ?? 'workspace'}`}
+                    src={osmEmbedUrl}
+                    className="h-[220px] w-full border-0"
+                    loading="lazy"
+                  />
+                </div>
               )}
             </div>
           ) : (
