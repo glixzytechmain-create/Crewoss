@@ -257,7 +257,7 @@ service cloud.firestore {
 
     function isValidOrgMember(data, orgId, memberId) {
       return data.keys().hasAll(['id', 'orgId', 'displayName', 'title', 'role', 'status', 'teamIds', 'workspaceIds', 'managerIds', 'annualLeaveBalance', 'sickLeaveBalance', 'personalLeaveBalance', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'orgId', 'userId', 'email', 'whatsappPhone', 'displayName', 'title', 'role', 'status', 'teamIds', 'departmentIds', 'workspaceIds', 'managerIds', 'primaryManagerId', 'permissions', 'perkScope', 'samePerksForAllBranches', 'branchPermissions', 'chatModerationScope', 'chatModerationDepartmentIds', 'attendanceWindowStart', 'attendanceWindowEnd', 'workMode', 'compulsoryPeriodStart', 'compulsoryPeriodEnd', 'halfDayCutoff', 'annualLeaveBalance', 'sickLeaveBalance', 'personalLeaveBalance', 'onboardingCompleted', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'orgId', 'userId', 'email', 'whatsappPhone', 'displayName', 'title', 'role', 'status', 'teamIds', 'departmentIds', 'workspaceIds', 'managerIds', 'primaryManagerId', 'permissions', 'perkScope', 'samePerksForAllBranches', 'branchPermissions', 'chatModerationScope', 'chatModerationDepartmentIds', 'attendanceWindowStart', 'attendanceWindowEnd', 'workMode', 'hybridModeType', 'hybridRemoteDays', 'hybridRemoteDaysPerWeek', 'compulsoryPeriodStart', 'compulsoryPeriodEnd', 'halfDayCutoff', 'annualLeaveBalance', 'sickLeaveBalance', 'personalLeaveBalance', 'onboardingCompleted', 'createdBy', 'createdAt', 'updatedAt'])
         && data.id == memberId
         && data.orgId == orgId
         && (!('userId' in data) || isValidString(data.userId, 0, 128))
@@ -269,7 +269,7 @@ service cloud.firestore {
         && data.status in ['active', 'invited', 'offboarded']
         && isValidBoundedList(data.teamIds, 20)
         && (!('departmentIds' in data) || isValidBoundedList(data.departmentIds, 30))
-        && isValidBoundedList(data.workspaceIds, 20)
+        && isValidBoundedList(data.workspaceIds, 50)
         && isValidBoundedList(data.managerIds, 10)
         && (!('primaryManagerId' in data) || isValidString(data.primaryManagerId, 0, 128))
         && (!('permissions' in data) || isValidBoundedList(data.permissions, 20))
@@ -281,6 +281,9 @@ service cloud.firestore {
         && (!('attendanceWindowStart' in data) || isValidString(data.attendanceWindowStart, 0, 10))
         && (!('attendanceWindowEnd' in data) || isValidString(data.attendanceWindowEnd, 0, 10))
         && (!('workMode' in data) || data.workMode in ['onsite', 'hybrid', 'remote'])
+        && (!('hybridModeType' in data) || data.hybridModeType in ['fixed_days', 'flexible_count'])
+        && (!('hybridRemoteDays' in data) || isValidBoundedList(data.hybridRemoteDays, 7))
+        && (!('hybridRemoteDaysPerWeek' in data) || (data.hybridRemoteDaysPerWeek is int && data.hybridRemoteDaysPerWeek >= 1 && data.hybridRemoteDaysPerWeek <= 7))
         && (!('compulsoryPeriodStart' in data) || isValidString(data.compulsoryPeriodStart, 0, 10))
         && (!('compulsoryPeriodEnd' in data) || isValidString(data.compulsoryPeriodEnd, 0, 10))
         && (!('halfDayCutoff' in data) || isValidString(data.halfDayCutoff, 0, 10))
@@ -878,7 +881,7 @@ service cloud.firestore {
             (
               isOrgAdmin(orgId)
               && (existing().role != 'owner' || incoming().role == 'owner')
-              && incoming().diff(existing()).affectedKeys().hasOnly(['userId', 'email', 'whatsappPhone', 'displayName', 'title', 'role', 'status', 'teamIds', 'departmentIds', 'workspaceIds', 'managerIds', 'primaryManagerId', 'permissions', 'perkScope', 'samePerksForAllBranches', 'branchPermissions', 'chatModerationScope', 'chatModerationDepartmentIds', 'attendanceWindowStart', 'attendanceWindowEnd', 'workMode', 'compulsoryPeriodStart', 'compulsoryPeriodEnd', 'halfDayCutoff', 'annualLeaveBalance', 'sickLeaveBalance', 'personalLeaveBalance', 'updatedAt'])
+              && incoming().diff(existing()).affectedKeys().hasOnly(['userId', 'email', 'whatsappPhone', 'displayName', 'title', 'role', 'status', 'teamIds', 'departmentIds', 'workspaceIds', 'managerIds', 'primaryManagerId', 'permissions', 'perkScope', 'samePerksForAllBranches', 'branchPermissions', 'chatModerationScope', 'chatModerationDepartmentIds', 'attendanceWindowStart', 'attendanceWindowEnd', 'workMode', 'hybridModeType', 'hybridRemoteDays', 'hybridRemoteDaysPerWeek', 'compulsoryPeriodStart', 'compulsoryPeriodEnd', 'halfDayCutoff', 'annualLeaveBalance', 'sickLeaveBalance', 'personalLeaveBalance', 'updatedAt'])
             ) ||
             (
               !isTargetAdminData(existing())
@@ -887,7 +890,7 @@ service cloud.firestore {
                 (hasPerk(orgId, 'manage_roles_and_perks') && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'title', 'role', 'status', 'teamIds', 'departmentIds', 'workspaceIds', 'managerIds', 'primaryManagerId', 'permissions', 'chatModerationScope', 'chatModerationDepartmentIds', 'whatsappPhone', 'updatedAt'])) ||
                 (hasPerk(orgId, 'remove_employees') && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
                 (hasPerk(orgId, 'manage_departments') && incoming().diff(existing()).affectedKeys().hasOnly(['departmentIds', 'updatedAt'])) ||
-                (hasPerk(orgId, 'manage_shifts') && memberId != getMemberId(orgId) && incoming().diff(existing()).affectedKeys().hasOnly(['workspaceIds', 'departmentIds', 'attendanceWindowStart', 'attendanceWindowEnd', 'workMode', 'compulsoryPeriodStart', 'compulsoryPeriodEnd', 'halfDayCutoff', 'updatedAt']))
+                (hasPerk(orgId, 'manage_shifts') && memberId != getMemberId(orgId) && incoming().diff(existing()).affectedKeys().hasOnly(['workspaceIds', 'departmentIds', 'attendanceWindowStart', 'attendanceWindowEnd', 'workMode', 'hybridModeType', 'hybridRemoteDays', 'hybridRemoteDaysPerWeek', 'compulsoryPeriodStart', 'compulsoryPeriodEnd', 'halfDayCutoff', 'updatedAt']))
               )
             ) ||
             (hasPerk(orgId, 'approve_leave') && incoming().diff(existing()).affectedKeys().hasOnly(['annualLeaveBalance', 'sickLeaveBalance', 'personalLeaveBalance', 'updatedAt'])) ||

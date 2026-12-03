@@ -142,12 +142,52 @@ export default function Attendance() {
   const [nowTick, setNowTick] = useState(() => Date.now())
 
   const memberWorkMode = actingMember?.workMode ?? 'onsite'
+
+  const hybridEligibility = useMemo(() => {
+    if (!actingMember || memberWorkMode !== 'hybrid') {
+      return { canRemoteToday: memberWorkMode === 'remote', label: '' }
+    }
+    const now = new Date()
+    const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+    const todayName = dayNames[now.getDay()]
+    if (actingMember.hybridModeType === 'fixed_days') {
+      const allowedDays = actingMember.hybridRemoteDays ?? []
+      const can = allowedDays.includes(todayName)
+      return {
+        canRemoteToday: can,
+        label: can
+          ? `Remote scheduled (${todayName})`
+          : `On-site required today (${allowedDays.length > 0 ? allowedDays.join(', ') : 'no'} remote days)`,
+      }
+    }
+    const maxDays = actingMember.hybridRemoteDaysPerWeek ?? 2
+    const dayOfWeek = now.getDay()
+    const diffToMon = (dayOfWeek + 6) % 7
+    const monStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - diffToMon)
+    const usedDates = new Set(
+      attendanceSessions
+        .filter((s) => {
+          if (s.employeeId !== actingMember.id || s.workMode !== 'remote' || s.status === 'rejected') return false
+          const d = new Date(s.clockInAt)
+          return d >= monStart
+        })
+        .map((s) => s.clockInAt.slice(0, 10)),
+    )
+    const can = usedDates.size < maxDays
+    return {
+      canRemoteToday: can,
+      label: `${usedDates.size}/${maxDays} remote days used this week`,
+    }
+  }, [actingMember, attendanceSessions, memberWorkMode])
+
   const effectiveWorkMode: 'onsite' | 'remote' = activeSession
     ? (activeSession.workMode === 'remote' ? 'remote' : 'onsite')
     : memberWorkMode === 'remote'
       ? 'remote'
       : memberWorkMode === 'hybrid'
-        ? hybridChoice
+        ? hybridEligibility.canRemoteToday
+          ? hybridChoice
+          : 'onsite'
         : 'onsite'
 
   const pendingPing = useMemo(() => {
@@ -469,12 +509,14 @@ export default function Attendance() {
   }
 
   async function finalizeClockOut() {
-    if (!actingMember || !activeSession || !activeWorkspace) return
+    if (!actingMember || !activeSession) return
     setBusy(true)
     setError(null)
     try {
       const nowIso = pendingGeoForClockOut?.serverTimestampIso || new Date().toISOString()
       const isRemote = effectiveWorkMode === 'remote'
+      const wsId = activeWorkspace?.id ?? 'remote'
+      const wsName = activeWorkspace?.name ?? 'Remote'
       await updateAttendanceSession(activeSession.id, {
         status: 'checked_out',
         clockOutAt: nowIso,
@@ -483,7 +525,7 @@ export default function Attendance() {
       await recordAttendanceEvent({
         sessionId: activeSession.id,
         employeeId: actingMember.id,
-        workspaceId: activeWorkspace.id,
+        workspaceId: wsId,
         eventType: 'clock_out',
         ...(isRemote && wrapUpNote.trim() ? { reason: `Remote wrap-up: ${wrapUpNote.trim()}` } : {}),
         ...(pendingGeoForClockOut?.distanceMeters !== undefined
@@ -496,7 +538,7 @@ export default function Attendance() {
       })
       setLastReceipt({
         eventId: activeSession.id.slice(0, 8).toUpperCase(),
-        site: isRemote ? `${activeWorkspace.name} (Remote)` : activeWorkspace.name,
+        site: isRemote ? `${wsName} (Remote)` : wsName,
         issuer: isRemote ? 'Remote Wrap-Up' : 'Geofence verified (No PIN)',
         distance: isRemote ? 'Remote' : `${Math.round(pendingGeoForClockOut?.distanceMeters ?? 0)} m`,
         timestamp: formatClock(nowIso),
@@ -514,7 +556,9 @@ export default function Attendance() {
   }
 
   async function handleRemoteCheckInOrOut() {
-    if (!actingMember || !activeWorkspace) return
+    if (!actingMember) return
+    const wsId = activeWorkspace?.id ?? 'remote'
+    const wsName = activeWorkspace?.name ?? 'Remote (No Site)'
     setError(null)
     if (intent === 'clock_in') {
       const win = getWindowStatus()
@@ -540,31 +584,31 @@ export default function Attendance() {
       const nowIso = new Date().toISOString()
       const win = getWindowStatus()
       const sessionId = `att_${Date.now().toString(36)}`
-      await createAttendanceSession({
-        id: sessionId,
-        orgId: org?.id ?? actingMember.orgId,
-        employeeId: actingMember.id,
-        workspaceId: activeWorkspace.id,
-        shiftId: todayShift?.id,
-        status: 'checked_in',
-        clockInAt: nowIso,
-        breakMinutes: 0,
-        verificationMethod: 'remote_checkin',
-        workMode: 'remote',
-        shiftIntent: shiftIntent.trim(),
-        dayClassification: win.isHalfDay ? 'half_day' : 'full_day',
-      })
-      await recordAttendanceEvent({
-        sessionId,
-        employeeId: actingMember.id,
-        workspaceId: activeWorkspace.id,
-        eventType: 'clock_in',
-        reason: `Remote kickoff: ${shiftIntent.trim()}`,
-        serverTimestampIso: nowIso,
-      })
-      setLastReceipt({
-        eventId: sessionId.slice(0, 8).toUpperCase(),
-        site: `${activeWorkspace.name} (Remote)`,
+        await createAttendanceSession({
+          id: sessionId,
+          orgId: org?.id ?? actingMember.orgId,
+          employeeId: actingMember.id,
+          workspaceId: wsId,
+          shiftId: todayShift?.id,
+          status: 'checked_in',
+          clockInAt: nowIso,
+          breakMinutes: 0,
+          verificationMethod: 'remote_checkin',
+          workMode: 'remote',
+          shiftIntent: shiftIntent.trim(),
+          dayClassification: win.isHalfDay ? 'half_day' : 'full_day',
+        })
+        await recordAttendanceEvent({
+          sessionId,
+          employeeId: actingMember.id,
+          workspaceId: wsId,
+          eventType: 'clock_in',
+          reason: `Remote kickoff: ${shiftIntent.trim()}`,
+          serverTimestampIso: nowIso,
+        })
+        setLastReceipt({
+          eventId: sessionId.slice(0, 8).toUpperCase(),
+          site: wsName,
         issuer: 'Remote Kickoff',
         distance: 'Remote',
         timestamp: formatClock(nowIso),
@@ -798,24 +842,32 @@ export default function Attendance() {
               <div className="mt-5">
                 {!activeSession && memberWorkMode === 'hybrid' && (
                   <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border border-rule bg-paper-2 px-3 py-2">
-                    <span className="mono-label">Hybrid Mode · Today&apos;s Location</span>
+                    <div>
+                      <span className="mono-label block">Hybrid Mode · Today&apos;s Location</span>
+                      <span className="font-mono text-[10px] text-muted">{hybridEligibility.label}</span>
+                    </div>
                     <div className="inline-flex border border-rule bg-paper">
                       <button
                         type="button"
                         onClick={() => setHybridChoice('onsite')}
                         className={cn(
                           'px-3 py-1 font-mono text-[10px] uppercase',
-                          hybridChoice === 'onsite' ? 'bg-ink text-paper' : 'text-muted hover:text-ink',
+                          hybridChoice === 'onsite' || !hybridEligibility.canRemoteToday
+                            ? 'bg-ink text-paper'
+                            : 'text-muted hover:text-ink',
                         )}
                       >
                         On-Site (Geofence)
                       </button>
                       <button
                         type="button"
+                        disabled={!hybridEligibility.canRemoteToday}
                         onClick={() => setHybridChoice('remote')}
                         className={cn(
-                          'border-l border-rule px-3 py-1 font-mono text-[10px] uppercase',
-                          hybridChoice === 'remote' ? 'bg-ink text-paper' : 'text-muted hover:text-ink',
+                          'border-l border-rule px-3 py-1 font-mono text-[10px] uppercase disabled:opacity-40',
+                          hybridChoice === 'remote' && hybridEligibility.canRemoteToday
+                            ? 'bg-ink text-paper'
+                            : 'text-muted hover:text-ink',
                         )}
                       >
                         Remote (WFH)
@@ -910,7 +962,7 @@ export default function Attendance() {
                     ) : (
                       <button
                         type="button"
-                        disabled={busy || !activeWorkspace}
+                        disabled={busy || (memberWorkMode !== 'remote' && !activeWorkspace)}
                         onClick={() => void handleRemoteCheckInOrOut()}
                         className="inline-flex h-11 w-full items-center justify-center gap-2 bg-ink text-sm font-medium text-paper transition-colors hover:bg-orange disabled:opacity-50"
                       >

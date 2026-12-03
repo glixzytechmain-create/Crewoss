@@ -1,7 +1,10 @@
 {
   "name": "crewos",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.0",
+  "description": "CrewOS Workforce Operating System",
+  "author": "CrewOS",
+  "main": "electron/main.cjs",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
@@ -10,9 +13,37 @@
     "test": "vitest run",
     "test:rules": "firebase emulators:exec --only firestore \"npx vitest run tests/rules.test.ts\"",
     "lint": "eslint .",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "android:sync": "npm run build && npx cap sync android",
+    "android:apk": "npm run android:sync && cd android && ./gradlew assembleDebug",
+    "desktop:mac": "electron-builder --mac dmg zip",
+    "desktop:win": "electron-builder --win zip",
+    "desktop:all": "electron-builder --mac dmg zip --win zip"
+  },
+  "build": {
+    "appId": "com.crewos.desktop",
+    "productName": "CrewOS",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "electron/**/*"
+    ],
+    "mac": {
+      "category": "public.app-category.business",
+      "target": [
+        { "target": "dmg", "arch": ["arm64"] },
+        { "target": "zip", "arch": ["arm64"] }
+      ]
+    },
+    "win": {
+      "target": [
+        { "target": "zip", "arch": ["x64"] }
+      ]
+    }
   },
   "dependencies": {
+    "@capacitor/core": "^9.0.0",
     "@fontsource-variable/archivo": "^5.3.0",
     "@fontsource-variable/inter": "^5.3.0",
     "@fontsource-variable/space-grotesk": "^5.3.0",
@@ -56,6 +87,8 @@
     "zustand": "^5.1.0"
   },
   "devDependencies": {
+    "@capacitor/android": "^9.0.0",
+    "@capacitor/cli": "^7.6.11",
     "@eslint/js": "^9.25.0",
     "@firebase/rules-unit-testing": "^5.0.2",
     "@tailwindcss/vite": "^4.3.5",
@@ -65,6 +98,8 @@
     "@types/react": "^19.1.2",
     "@types/react-dom": "^19.1.2",
     "@vitejs/plugin-react": "^4.4.1",
+    "electron": "^41.7.1",
+    "electron-builder": "^26.18.0",
     "eslint": "^9.25.0",
     "eslint-plugin-react-hooks": "^5.2.0",
     "eslint-plugin-react-refresh": "^0.4.19",

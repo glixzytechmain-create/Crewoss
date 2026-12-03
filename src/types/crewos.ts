@@ -199,6 +199,9 @@ export interface OrgMember {
   personalLeaveBalance: number;
   onboardingCompleted?: boolean;
   workMode?: 'onsite' | 'hybrid' | 'remote';
+  hybridModeType?: 'fixed_days' | 'flexible_count';
+  hybridRemoteDays?: string[];
+  hybridRemoteDaysPerWeek?: number;
   attendanceWindowStart?: string;
   compulsoryPeriodStart?: string;
   compulsoryPeriodEnd?: string;

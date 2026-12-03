@@ -275,6 +275,9 @@ interface CrewOSContextValue {
     title: string;
     role?: Exclude<OrgRole, 'owner'>;
     workMode?: 'onsite' | 'hybrid' | 'remote';
+    hybridModeType?: 'fixed_days' | 'flexible_count';
+    hybridRemoteDays?: string[];
+    hybridRemoteDaysPerWeek?: number;
     workspaceIds: string[];
     departmentIds: string[];
     permissions: MemberPermission[];
@@ -308,6 +311,9 @@ interface CrewOSContextValue {
         | 'title'
         | 'whatsappPhone'
         | 'workMode'
+        | 'hybridModeType'
+        | 'hybridRemoteDays'
+        | 'hybridRemoteDaysPerWeek'
         | 'attendanceWindowStart'
         | 'compulsoryPeriodStart'
         | 'compulsoryPeriodEnd'
@@ -2265,6 +2271,9 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
       title: string;
       role?: Exclude<OrgRole, 'owner'>;
       workMode?: 'onsite' | 'hybrid' | 'remote';
+      hybridModeType?: 'fixed_days' | 'flexible_count';
+      hybridRemoteDays?: string[];
+      hybridRemoteDaysPerWeek?: number;
       workspaceIds: string[];
       departmentIds: string[];
       permissions: MemberPermission[];
@@ -2286,7 +2295,7 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
       if (!cleanName || !cleanEmail || params.tempPassword.length < 6) {
         return { ok: false, error: 'Provide employee name, valid email, and a password of at least 6 characters.' };
       }
-      if (params.workspaceIds.length === 0) {
+      if (params.workspaceIds.length === 0 && params.workMode !== 'remote') {
         return { ok: false, error: 'Assign at least one workspace with an 8-digit Workspace ID.' };
       }
 
@@ -2298,13 +2307,13 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
         ? (params.role ?? (allowedPermissions.length > 0 ? 'manager' : 'employee'))
         : 'employee';
 
-      const primaryWs = workspaces.find((w) => w.id === params.workspaceIds[0]);
-      if (!primaryWs) {
+      const primaryWs = workspaces.find((w) => w.id === params.workspaceIds[0]) ?? workspaces[0];
+      if (!primaryWs && params.workMode !== 'remote') {
         return { ok: false, error: 'Selected workspace was not found.' };
       }
 
-      let wsCode8 = primaryWs.workspaceCode8;
-      if (!wsCode8) {
+      let wsCode8 = primaryWs?.workspaceCode8 ?? 'REMOTE';
+      if (primaryWs && !primaryWs.workspaceCode8) {
         // Backfill 8-digit code automatically if workspace predated this upgrade
         const allocated = await allocateUniqueWorkspaceCode8();
         const backfillBatch = writeBatch(db);
@@ -2365,6 +2374,9 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
           primaryManagerId: params.primaryManagerId || '',
           permissions: allowedPermissions,
           ...(params.workMode ? { workMode: params.workMode } : {}),
+          ...(params.hybridModeType ? { hybridModeType: params.hybridModeType } : {}),
+          ...(params.hybridRemoteDays ? { hybridRemoteDays: params.hybridRemoteDays } : {}),
+          ...(params.hybridRemoteDaysPerWeek ? { hybridRemoteDaysPerWeek: params.hybridRemoteDaysPerWeek } : {}),
           ...(params.perkScope ? { perkScope: params.perkScope } : {}),
           ...(params.samePerksForAllBranches !== undefined
             ? { samePerksForAllBranches: params.samePerksForAllBranches }
@@ -2393,7 +2405,7 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
           action: 'member.provisioned',
           targetType: 'member',
           targetId: memberId,
-          summary: `Enrolled ${cleanName} (${cleanEmail}) into ${primaryWs.name} (${wsCode8}) with ${allowedPermissions.length} perk(s).`,
+          summary: `Enrolled ${cleanName} (${cleanEmail}) into ${primaryWs?.name ?? 'Remote'} (${wsCode8}) with ${allowedPermissions.length} perk(s).`,
           severity: 'security',
           createdAt: ts,
         });
@@ -2421,7 +2433,7 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
             email: cleanEmail,
             tempPassword: params.tempPassword,
             whatsappPhone: params.whatsappPhone.trim(),
-            workspaceName: primaryWs.name,
+            workspaceName: primaryWs?.name ?? 'Remote (No Site)',
             workspaceCode8: wsCode8,
             departmentNames: deptNames,
             orgName: org.name,
@@ -2464,6 +2476,9 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
           | 'title'
           | 'whatsappPhone'
           | 'workMode'
+          | 'hybridModeType'
+          | 'hybridRemoteDays'
+          | 'hybridRemoteDaysPerWeek'
           | 'attendanceWindowStart'
           | 'compulsoryPeriodStart'
           | 'compulsoryPeriodEnd'

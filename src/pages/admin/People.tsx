@@ -19,6 +19,95 @@ import {
 } from '@/types/crewos'
 import { cn } from '@/lib/utils'
 
+const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const
+
+function HybridPolicyControls({
+  hybridModeType,
+  onTypeChange,
+  hybridRemoteDays,
+  onDaysChange,
+  hybridRemoteDaysPerWeek,
+  onCountChange,
+}: {
+  hybridModeType: 'fixed_days' | 'flexible_count'
+  onTypeChange: (t: 'fixed_days' | 'flexible_count') => void
+  hybridRemoteDays: string[]
+  onDaysChange: (days: string[]) => void
+  hybridRemoteDaysPerWeek: number
+  onCountChange: (n: number) => void
+}) {
+  return (
+    <div className="border border-rule bg-paper-2 p-3 space-y-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="mono-label">Hybrid Remote Allowance</span>
+        <div className="inline-flex border border-rule bg-paper">
+          <button
+            type="button"
+            onClick={() => onTypeChange('fixed_days')}
+            className={cn(
+              'px-2.5 py-1 font-mono text-[10px] uppercase',
+              hybridModeType === 'fixed_days' ? 'bg-ink text-paper' : 'text-muted hover:text-ink',
+            )}
+          >
+            Specific Days
+          </button>
+          <button
+            type="button"
+            onClick={() => onTypeChange('flexible_count')}
+            className={cn(
+              'border-l border-rule px-2.5 py-1 font-mono text-[10px] uppercase',
+              hybridModeType === 'flexible_count' ? 'bg-ink text-paper' : 'text-muted hover:text-ink',
+            )}
+          >
+            Any X Days / Week
+          </button>
+        </div>
+      </div>
+
+      {hybridModeType === 'fixed_days' ? (
+        <div className="flex flex-wrap gap-1.5">
+          {WEEKDAYS.map((day) => {
+            const active = hybridRemoteDays.includes(day)
+            return (
+              <button
+                key={day}
+                type="button"
+                onClick={() =>
+                  onDaysChange(active ? hybridRemoteDays.filter((d) => d !== day) : [...hybridRemoteDays, day])
+                }
+                className={cn(
+                  'border px-2.5 py-1 font-mono text-[10px] uppercase',
+                  active ? 'border-orange bg-orange text-paper' : 'border-rule bg-paper text-ink-2',
+                )}
+              >
+                {day}
+              </button>
+            )
+          })}
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[12px] text-ink-2">Remote days allowed per week:</span>
+          <select
+            value={hybridRemoteDaysPerWeek}
+            onChange={(e) => onCountChange(Number(e.target.value))}
+            className="min-h-[34px] border border-rule bg-paper px-2.5 font-mono text-[12px] text-ink"
+          >
+            {[1, 2, 3, 4, 5, 6, 7].map((n) => (
+              <option key={n} value={n}>
+                {n} day{n === 1 ? '' : 's'} / week
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+      <div className="text-[11px] text-muted">
+        Staff are always free to come on-site any day (geofence + ManagerKey applies when on-site).
+      </div>
+    </div>
+  )
+}
+
 function generateTempPassword(): string {
   return `Crew#${Math.random().toString(36).slice(2, 6).toUpperCase()}${Math.floor(10 + Math.random() * 89)}`
 }
@@ -400,6 +489,9 @@ export default function AdminPeople() {
   const [title, setTitle] = useState('Crew Member')
   const [enrollRole, setEnrollRole] = useState<Exclude<OrgRole, 'owner'>>('employee')
   const [enrollWorkMode, setEnrollWorkMode] = useState<'onsite' | 'hybrid' | 'remote'>('onsite')
+  const [enrollHybridType, setEnrollHybridType] = useState<'fixed_days' | 'flexible_count'>('flexible_count')
+  const [enrollHybridDays, setEnrollHybridDays] = useState<string[]>(['Wed', 'Fri'])
+  const [enrollHybridCount, setEnrollHybridCount] = useState<number>(2)
   const [enrollWsIds, setEnrollWsIds] = useState<string[]>([])
   const [enrollDeptIds, setEnrollDeptIds] = useState<string[]>([])
   const [selectedPerks, setSelectedPerks] = useState<MemberPermission[]>([])
@@ -415,8 +507,15 @@ export default function AdminPeople() {
   const [savingMember, setSavingMember] = useState(false)
 
   const effectiveEnrollWsIds = useMemo(
-    () => (enrollWsIds.length > 0 ? enrollWsIds : workspaces[0]?.id ? [workspaces[0].id] : []),
-    [enrollWsIds, workspaces],
+    () =>
+      enrollWorkMode === 'remote'
+        ? []
+        : enrollWsIds.length > 0
+          ? enrollWsIds
+          : workspaces[0]?.id
+            ? [workspaces[0].id]
+            : [],
+    [enrollWorkMode, enrollWsIds, workspaces],
   )
 
   const workspaceMap = useMemo(() => new Map(workspaces.map((w) => [w.id, w])), [workspaces])
@@ -430,7 +529,7 @@ export default function AdminPeople() {
 
   const handleEnroll = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!displayName.trim() || !email.trim() || effectiveEnrollWsIds.length === 0) {
+    if (!displayName.trim() || !email.trim() || (enrollWorkMode !== 'remote' && effectiveEnrollWsIds.length === 0)) {
       toast.error('Enter name, email, and at least one workspace/branch.')
       return
     }
@@ -444,6 +543,13 @@ export default function AdminPeople() {
         title: title.trim() || 'Crew Member',
         role: enrollRole,
         workMode: enrollWorkMode,
+        ...(enrollWorkMode === 'hybrid'
+          ? {
+              hybridModeType: enrollHybridType,
+              hybridRemoteDays: enrollHybridDays,
+              hybridRemoteDaysPerWeek: enrollHybridCount,
+            }
+          : {}),
         workspaceIds: effectiveEnrollWsIds,
         departmentIds: enrollDeptIds,
         permissions: selectedPerks,
@@ -698,7 +804,23 @@ export default function AdminPeople() {
               </select>
             </div>
 
+            {enrollWorkMode === 'hybrid' && (
+              <HybridPolicyControls
+                hybridModeType={enrollHybridType}
+                onTypeChange={setEnrollHybridType}
+                hybridRemoteDays={enrollHybridDays}
+                onDaysChange={setEnrollHybridDays}
+                hybridRemoteDaysPerWeek={enrollHybridCount}
+                onCountChange={setEnrollHybridCount}
+              />
+            )}
+
             {/* Multi-Branch Selection */}
+            {enrollWorkMode === 'remote' ? (
+              <div className="border border-rule bg-paper-2 px-3 py-2 text-[12px] text-muted">
+                Full Remote worker — no site or geofence assigned.
+              </div>
+            ) : (
             <div>
               <div className="mono-label mb-1.5">
                 Assigned Workspaces &amp; Branches ({effectiveEnrollWsIds.length} selected)
@@ -728,6 +850,7 @@ export default function AdminPeople() {
                 })}
               </div>
             </div>
+            )}
 
             {/* Multi-Department Selection */}
             {departments.length > 0 && (
@@ -949,17 +1072,19 @@ export default function AdminPeople() {
                 <select
                   id="edit-work-mode"
                   value={editingMember.workMode ?? 'onsite'}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    const nextMode = e.target.value as 'onsite' | 'hybrid' | 'remote'
                     setEditingMember({
                       ...editingMember,
-                      workMode: e.target.value as 'onsite' | 'hybrid' | 'remote',
+                      workMode: nextMode,
+                      ...(nextMode === 'remote' ? { workspaceIds: [] } : {}),
                     })
-                  }
+                  }}
                   className="min-h-[38px] w-full border border-rule bg-paper px-3 text-[12px] text-ink"
                 >
                   <option value="onsite">On-Site (Strict Geofence + ManagerKey)</option>
-                  <option value="hybrid">Hybrid (On-Site or Remote Check-in)</option>
-                  <option value="remote">Remote (No Geofence · Shift Kickoff &amp; Wrap-Up)</option>
+                  <option value="hybrid">Hybrid (Scheduled / X Remote Days + Free On-Site)</option>
+                  <option value="remote">Remote (No Site / No Geofence)</option>
                 </select>
               </div>
               <div>
@@ -984,6 +1109,17 @@ export default function AdminPeople() {
                 </select>
               </div>
             </div>
+
+            {(editingMember.workMode ?? 'onsite') === 'hybrid' && (
+              <HybridPolicyControls
+                hybridModeType={editingMember.hybridModeType ?? 'flexible_count'}
+                onTypeChange={(t) => setEditingMember({ ...editingMember, hybridModeType: t })}
+                hybridRemoteDays={editingMember.hybridRemoteDays ?? ['Wed', 'Fri']}
+                onDaysChange={(days) => setEditingMember({ ...editingMember, hybridRemoteDays: days })}
+                hybridRemoteDaysPerWeek={editingMember.hybridRemoteDaysPerWeek ?? 2}
+                onCountChange={(n) => setEditingMember({ ...editingMember, hybridRemoteDaysPerWeek: n })}
+              />
+            )}
 
             {/* Attendance Policy Time Controls */}
             <div className="border border-rule bg-paper-2 p-3 space-y-2.5">
@@ -1064,6 +1200,13 @@ export default function AdminPeople() {
                       workspaceIds: editingMember.workspaceIds,
                       departmentIds: editingMember.departmentIds,
                       workMode: editingMember.workMode ?? 'onsite',
+                      ...(editingMember.workMode === 'hybrid'
+                        ? {
+                            hybridModeType: editingMember.hybridModeType ?? 'flexible_count',
+                            hybridRemoteDays: editingMember.hybridRemoteDays ?? ['Wed', 'Fri'],
+                            hybridRemoteDaysPerWeek: editingMember.hybridRemoteDaysPerWeek ?? 2,
+                          }
+                        : {}),
                       attendanceWindowStart: editingMember.attendanceWindowStart ?? '',
                       compulsoryPeriodStart: editingMember.compulsoryPeriodStart ?? '',
                       compulsoryPeriodEnd: editingMember.compulsoryPeriodEnd ?? '',
