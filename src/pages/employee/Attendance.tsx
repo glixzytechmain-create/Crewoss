@@ -16,7 +16,7 @@ import {
 import { PageHeader, SectionCard } from '@/components/ui/PageHeader'
 import { StatusDot, Tag } from '@/components/ui/StatusDot'
 import { PinCells } from '@/components/product/PinCells'
-import { GeofenceMap } from '@/components/product/GeofenceMap'
+import { GeofenceMapView } from '@/components/GeofenceMapView'
 import { useCrewOS } from '@/context/CrewOSContext'
 import { getAuthHeader } from '@/lib/firebase'
 import { cn } from '@/lib/utils'
@@ -609,16 +609,23 @@ export default function Attendance() {
                   <span className="mono-label">Step 01 · Verify geofence</span>
                   <span className="font-mono text-[10px] text-muted">read once · server-verified</span>
                 </div>
-                <GeofenceMap
-                  state={geoResult?.inside === false ? 'outside' : 'inside'}
-                  distance={geoResult ? `${Math.round(geoResult.distanceMeters)} m` : 'Pending GPS'}
-                  site={activeWorkspace?.name ?? 'Workspace'}
-                  gateLabel={geoResult?.matchedZoneName || activeWorkspace?.geofences?.[0]?.name || 'Site perimeter'}
-                  centerLat={activeWorkspace?.geofences?.[0]?.centerLat}
-                  centerLng={activeWorkspace?.geofences?.[0]?.centerLng}
-                  radiusMeters={activeWorkspace?.geofences?.[0]?.radiusMeters}
-                  className="mt-2.5 h-[220px]"
-                />
+                <div className="mt-2.5">
+                  <GeofenceMapView
+                    workspaceName={activeWorkspace?.name ?? 'Workspace'}
+                    zones={activeWorkspace?.geofences ?? []}
+                    userPoint={
+                      coords && geoResult
+                        ? {
+                            lat: coords.lat,
+                            lng: coords.lng,
+                            inside: geoResult.inside,
+                            label: `${actingMember?.displayName ?? 'You'} (${Math.round(geoResult.distanceMeters)}m)`,
+                          }
+                        : null
+                    }
+                    heightClass="h-56"
+                  />
+                </div>
                 <div className="mt-4 border border-rule bg-paper-2 p-3">
                   <div className="flex items-center justify-between">
                     <span className="flex items-center gap-2 text-[13px] text-ink-2">

@@ -3,6 +3,7 @@ import { AlertTriangle, ExternalLink, Eye, Flag, MapPin, Plus, Power, Search, Sh
 import { toast } from 'sonner'
 import { PageHeader, SectionCard } from '@/components/ui/PageHeader'
 import { Tag } from '@/components/ui/StatusDot'
+import { GeofenceMapView } from '@/components/GeofenceMapView'
 import { useCrewOS } from '@/context/CrewOSContext'
 import { getAuthHeader } from '@/lib/firebase'
 import type { IncidentReport, OrgRole, Workspace, WorkstationResource } from '@/types/crewos'
@@ -138,18 +139,6 @@ export default function EmployeeWorkstation() {
 
   const mapWorkspace = lastAttendedWorkspace ?? activeWorkspace
   const primaryZone = mapWorkspace?.geofences?.find((g) => g.active) ?? mapWorkspace?.geofences?.[0]
-  const osmEmbedUrl = useMemo(() => {
-    if (!primaryZone) return null
-    const radius = Math.max(40, primaryZone.radiusMeters || 100)
-    const latPad = (radius * 1.9) / 111_320
-    const cosLat = Math.max(0.2, Math.cos((primaryZone.centerLat * Math.PI) / 180))
-    const lngPad = (radius * 1.9) / (111_320 * cosLat)
-    const minLng = (primaryZone.centerLng - lngPad).toFixed(6)
-    const minLat = (primaryZone.centerLat - latPad).toFixed(6)
-    const maxLng = (primaryZone.centerLng + lngPad).toFixed(6)
-    const maxLat = (primaryZone.centerLat + latPad).toFixed(6)
-    return `https://www.openstreetmap.org/export/embed.html?bbox=${minLng}%2C${minLat}%2C${maxLng}%2C${maxLat}&layer=mapnik&marker=${primaryZone.centerLat.toFixed(6)}%2C${primaryZone.centerLng.toFixed(6)}`
-  }, [primaryZone])
 
   return (
     <div className="space-y-5">
@@ -183,19 +172,15 @@ export default function EmployeeWorkstation() {
                 <span className="text-muted">Operating hours</span>
                 <span className="font-mono text-[12px] text-ink">{activeWorkspace.operatingHours || 'Standard'}</span>
               </div>
-              {primaryZone && osmEmbedUrl && (
-                <div className="mt-2 overflow-hidden border border-rule bg-paper">
-                  <div className="flex items-center justify-between border-b border-rule bg-paper-2 px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.06em] text-ink-2">
-                    <span>
-                      {hasRecordedAttendance ? 'Last attendance site' : 'Assigned site'}: {mapWorkspace?.name}
-                    </span>
-                    <span className="text-green">{primaryZone.radiusMeters}m perimeter</span>
+              {mapWorkspace && mapWorkspace.geofences.length > 0 && (
+                <div className="mt-2 space-y-1.5">
+                  <div className="font-mono text-[10px] uppercase tracking-[0.06em] text-muted">
+                    {hasRecordedAttendance ? 'Last attendance recorded at' : 'Assigned site'}: {mapWorkspace.name}
                   </div>
-                  <iframe
-                    title={`Map of ${mapWorkspace?.name ?? 'workspace'}`}
-                    src={osmEmbedUrl}
-                    className="h-[220px] w-full border-0"
-                    loading="lazy"
+                  <GeofenceMapView
+                    workspaceName={mapWorkspace.name}
+                    zones={mapWorkspace.geofences}
+                    heightClass="h-56"
                   />
                 </div>
               )}

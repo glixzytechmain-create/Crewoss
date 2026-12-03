@@ -20,6 +20,11 @@ const MAPS_API_KEY = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undef
 
 interface GoogleMapsCircle {
   setMap: (map: unknown) => void;
+  getBounds?: () => unknown;
+}
+
+interface GoogleMapsLatLngBounds {
+  union: (other: unknown) => void;
 }
 
 interface GoogleMapsGlobal {
@@ -34,11 +39,12 @@ interface GoogleMapsGlobal {
       fillColor: string;
       fillOpacity: number;
     }) => GoogleMapsCircle;
+    LatLngBounds?: new () => GoogleMapsLatLngBounds;
   };
 }
 
 function MapCircleOverlays({ zones }: { zones: GeofenceZone[] }) {
-  const map = useMap();
+  const map = useMap() as unknown as { fitBounds?: (b: unknown, padding?: number) => void } | null;
 
   useEffect(() => {
     const gMaps = (window as unknown as { google?: GoogleMapsGlobal }).google?.maps;
@@ -54,9 +60,17 @@ function MapCircleOverlays({ zones }: { zones: GeofenceZone[] }) {
           strokeOpacity: z.active ? 0.9 : 0.5,
           strokeWeight: 2,
           fillColor: z.active ? '#0d9488' : '#94a3b8',
-          fillOpacity: z.active ? 0.16 : 0.08,
+          fillOpacity: z.active ? 0.18 : 0.08,
         })
     );
+    if (gMaps.LatLngBounds && map.fitBounds && circles.length > 0) {
+      const bounds = new gMaps.LatLngBounds();
+      for (const c of circles) {
+        const b = c.getBounds?.();
+        if (b) bounds.union(b);
+      }
+      map.fitBounds(bounds, 40);
+    }
     return () => {
       circles.forEach((c) => c.setMap(null));
     };
@@ -111,13 +125,13 @@ export function GeofenceMapView({
   }, [center, zones, userPoint]);
 
   return (
-    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-      <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
-        <div className="flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-300">
-          <Compass className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
+    <div className="border border-rule bg-paper overflow-hidden">
+      <div className="px-3 py-2 border-b border-rule bg-paper-2 flex items-center justify-between gap-4">
+        <div className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.06em] text-ink-2">
+          <Compass className="w-3.5 h-3.5 text-orange shrink-0" />
           <span className="truncate">{workspaceName} · Geofence Perimeter</span>
         </div>
-        <span className="text-xs font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
+        <span className="text-[11px] font-mono text-muted whitespace-nowrap shrink-0">
           {center.lat.toFixed(4)}, {center.lng.toFixed(4)}
         </span>
       </div>
@@ -126,6 +140,7 @@ export function GeofenceMapView({
         <div className={`w-full ${heightClass}`}>
           <APIProvider apiKey={MAPS_API_KEY} language="en" region="US">
             <GoogleMap
+              key={`${workspaceName}-${center.lat}-${center.lng}-${zones.map((z) => z.radiusMeters).join(',')}`}
               mapId="DEMO_MAP_ID"
               defaultCenter={center}
               defaultZoom={16}
