@@ -9,21 +9,45 @@ export function GeofenceMap({
   distance = '42 m',
   site = 'Downtown site',
   gateLabel = 'Mercer St Gate',
+  centerLat,
+  centerLng,
+  radiusMeters = 120,
   className,
 }: {
   state?: MapState
   distance?: string
   site?: string
   gateLabel?: string
+  centerLat?: number
+  centerLng?: number
+  radiusMeters?: number
   className?: string
 }) {
   const inside = state === 'inside'
   const dot = inside ? { x: 170, y: 76 } : { x: 58, y: 112 }
   const colour = inside ? 'var(--color-green)' : 'var(--color-red)'
 
+  const hasRealCoords = typeof centerLat === 'number' && typeof centerLng === 'number' && Number.isFinite(centerLat) && Number.isFinite(centerLng)
+  let osmUrl = ''
+  if (hasRealCoords) {
+    const r = Math.max(40, radiusMeters || 120)
+    const latPad = (r * 1.9) / 111_320
+    const cosLat = Math.max(0.2, Math.cos((centerLat * Math.PI) / 180))
+    const lngPad = (r * 1.9) / (111_320 * cosLat)
+    osmUrl = `https://www.openstreetmap.org/export/embed.html?bbox=${(centerLng - lngPad).toFixed(6)}%2C${(centerLat - latPad).toFixed(6)}%2C${(centerLng + lngPad).toFixed(6)}%2C${(centerLat + latPad).toFixed(6)}&layer=mapnik&marker=${centerLat.toFixed(6)}%2C${centerLng.toFixed(6)}`
+  }
+
   return (
     <div className={cn('flex flex-col overflow-hidden rounded-[var(--radius-card)] border border-rule bg-paper-2', className)}>
-      <div className="relative flex-1 min-h-[140px]">
+      <div className="relative flex-1 min-h-[160px]">
+        {hasRealCoords ? (
+          <iframe
+            title={`Map of ${site}`}
+            src={osmUrl}
+            className="h-full min-h-[170px] w-full border-0"
+            loading="lazy"
+          />
+        ) : (
         <svg viewBox="0 0 320 140" className="h-full w-full block" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
           <rect width="320" height="140" fill="var(--color-paper-2)" />
           {[38, 104, 216, 282].map((x) => (
@@ -63,6 +87,7 @@ export function GeofenceMap({
           />
           <circle cx={dot.x} cy={dot.y} r="4.5" fill={colour} stroke="#fff" strokeWidth="1.5" />
         </svg>
+        )}
 
         <div className="pointer-events-none absolute left-2.5 top-2.5 rounded-[var(--radius-sharp)] border border-rule bg-white/95 px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.1em] text-ink">
           {site}

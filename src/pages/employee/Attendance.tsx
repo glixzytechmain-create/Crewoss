@@ -614,7 +614,10 @@ export default function Attendance() {
                   distance={geoResult ? `${Math.round(geoResult.distanceMeters)} m` : 'Pending GPS'}
                   site={activeWorkspace?.name ?? 'Workspace'}
                   gateLabel={geoResult?.matchedZoneName || activeWorkspace?.geofences?.[0]?.name || 'Site perimeter'}
-                  className="mt-2.5 h-[190px]"
+                  centerLat={activeWorkspace?.geofences?.[0]?.centerLat}
+                  centerLng={activeWorkspace?.geofences?.[0]?.centerLng}
+                  radiusMeters={activeWorkspace?.geofences?.[0]?.radiusMeters}
+                  className="mt-2.5 h-[220px]"
                 />
                 <div className="mt-4 border border-rule bg-paper-2 p-3">
                   <div className="flex items-center justify-between">

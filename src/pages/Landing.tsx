@@ -1,5 +1,6 @@
-import { Link } from 'react-router'
+import { Link, Navigate, useSearchParams } from 'react-router'
 import { motion } from 'motion/react'
+import { useCrewOS } from '@/context/CrewOSContext'
 import type { ReactNode } from 'react'
 import {
   ArrowRight,
@@ -41,6 +42,23 @@ const CHAIN = [
 ]
 
 export default function Landing() {
+  const { authReady, user, actingMember } = useCrewOS()
+  const [searchParams] = useSearchParams()
+  const forceLanding = searchParams.get('landing') === '1'
+
+  if (authReady && user && actingMember && !forceLanding) {
+    let target = '/app/home'
+    try {
+      const saved = localStorage.getItem('crewos_last_route')
+      if (saved && (saved.startsWith('/app') || saved.startsWith('/manager') || saved.startsWith('/admin'))) {
+        target = saved
+      }
+    } catch {
+      // ignore
+    }
+    return <Navigate to={target} replace />
+  }
+
   return (
     <div className="min-h-screen bg-paper text-ink">
       <SiteNav />

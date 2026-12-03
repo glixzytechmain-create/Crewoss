@@ -40,6 +40,14 @@ export default function Shell({ surface }: { surface: Surface }) {
     }
   }, [])
 
+  useEffect(() => {
+    try {
+      localStorage.setItem('crewos_last_route', `${loc.pathname}${loc.search}`)
+    } catch {
+      // ignore storage errors
+    }
+  }, [loc.pathname, loc.search])
+
   const {
     org,
     actingMember,
@@ -94,7 +102,7 @@ export default function Shell({ surface }: { surface: Surface }) {
       </a>
       <aside className="hidden w-60 shrink-0 flex-col border-r border-rule bg-paper-2 md:flex">
         <div className="flex h-16 items-center justify-between border-b border-rule px-4">
-          <Link to="/" aria-label="CrewOS home">
+          <Link to="/?landing=1" aria-label="CrewOS home">
             <Logo />
           </Link>
           <button
@@ -258,7 +266,7 @@ export default function Shell({ surface }: { surface: Surface }) {
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Mobile Header */}
         <div className="flex h-14 items-center justify-between border-b border-rule bg-paper px-4 md:hidden">
-          <Link to="/" aria-label="CrewOS home">
+          <Link to="/?landing=1" aria-label="CrewOS home">
             <Logo compact />
           </Link>
           <div className="flex items-center gap-2">
