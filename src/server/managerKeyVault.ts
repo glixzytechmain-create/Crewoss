@@ -54,7 +54,7 @@ export class ManagerKeyVault {
   private employeeCooldownUntil = new Map<string, number>();
 
   static PIN_TTL_MS = 60_000;
-  static MAX_ATTEMPTS = 3;
+  static MAX_ATTEMPTS = 5;
   static LOCKOUT_COOLDOWN_MS = 30_000;
   static ATTESTATION_TTL_MS = 120_000;
 

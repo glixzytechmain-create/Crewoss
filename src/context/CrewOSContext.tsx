@@ -2798,6 +2798,36 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
     [actingMember, leaveRequests, shifts, members, activeOrgId, writeAuditLog, pushToast]
   );
 
+  const createNotification = useCallback(
+    async (params: {
+      recipientMemberId: string;
+      type: NotificationItem['type'];
+      title: string;
+      summary: string;
+      linkTo?: string;
+    }) => {
+      if (!activeOrgId || !params.recipientMemberId) return;
+      const notifId = makeId('notif');
+      const path = `orgs/${activeOrgId}/notifications/${notifId}`;
+      try {
+        await setDoc(doc(db, path), {
+          id: notifId,
+          orgId: activeOrgId,
+          recipientMemberId: params.recipientMemberId,
+          type: params.type,
+          title: params.title.trim().slice(0, 120),
+          summary: params.summary.trim().slice(0, 300),
+          ...(params.linkTo ? { linkTo: params.linkTo.slice(0, 200) } : {}),
+          read: false,
+          createdAt: serverTimestamp(),
+        });
+      } catch (err) {
+        console.warn('Notification create warning:', err);
+      }
+    },
+    [activeOrgId],
+  );
+
   const decideLeaveRequest = useCallback(
     async (
       requestId: string,
@@ -2900,6 +2930,16 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
           summary: `${actingMember.displayName} marked leave request ${requestId} as ${decision}.`,
           severity: decision === 'approved' ? 'info' : 'warning',
         });
+        const targetLeave = leaveRequests.find((l) => l.id === requestId);
+        if (targetLeave && targetLeave.employeeId !== actingMember.id) {
+          void createNotification({
+            recipientMemberId: targetLeave.employeeId,
+            type: 'leave',
+            title: `Leave request ${decision.replace('_', ' ')}`,
+            summary: `${actingMember.displayName} marked your ${targetLeave.category} leave (${targetLeave.startDate}–${targetLeave.endDate}) as ${decision.replace('_', ' ')}.`,
+            linkTo: '/app/leave',
+          });
+        }
         pushToast('success', `Leave request ${decision.replace('_', ' ')}.`);
         return { ok: true };
       } catch (err) {
@@ -2908,7 +2948,7 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
         return { ok: false, error: msg };
       }
     },
-    [actingMember, activeOrgId, writeAuditLog, pushToast]
+    [actingMember, activeOrgId, leaveRequests, createNotification, writeAuditLog, pushToast]
   );
 
   const readPrivateLeaveReason = useCallback(
@@ -2997,13 +3037,22 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
           targetId: shiftId,
           summary: `Created ${params.status} shift "${params.title.trim()}" on ${params.date} (${params.startTime}–${params.endTime}).`,
         });
+        if (params.status === 'published' && params.assignedMemberId && params.assignedMemberId !== actingMember.id) {
+          void createNotification({
+            recipientMemberId: params.assignedMemberId,
+            type: 'shift',
+            title: `New shift: ${params.title.trim()}`,
+            summary: `Scheduled on ${params.date} (${params.startTime}–${params.endTime}).`,
+            linkTo: '/app/schedule',
+          });
+        }
         pushToast('success', `Shift "${params.title.trim()}" saved.`);
         return { ok: true };
       } catch (err) {
         handleFirestoreError(err, OperationType.CREATE, path);
       }
     },
-    [actingMember, members, leaveRequests, shifts, activeOrgId, org, writeAuditLog, pushToast]
+    [actingMember, members, leaveRequests, shifts, activeOrgId, org, createNotification, writeAuditLog, pushToast]
   );
 
   const updateShiftStatus = useCallback(
@@ -3077,12 +3126,21 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
           targetId: taskId,
           summary: `Assigned "${params.title.trim()}" (${params.priority}) to ${params.assigneeMemberId}.`,
         });
+        if (params.assigneeMemberId && params.assigneeMemberId !== actingMember.id) {
+          void createNotification({
+            recipientMemberId: params.assigneeMemberId,
+            type: 'task',
+            title: `Task assigned: ${params.title.trim()}`,
+            summary: `${actingMember.displayName} assigned a ${params.priority} priority task due ${params.dueDate}.`,
+            linkTo: '/app/tasks',
+          });
+        }
         pushToast('success', `Task "${params.title.trim()}" assigned.`);
       } catch (err) {
         handleFirestoreError(err, OperationType.CREATE, path);
       }
     },
-    [actingMember, activeOrgId, writeAuditLog, pushToast]
+    [actingMember, activeOrgId, createNotification, writeAuditLog, pushToast]
   );
 
   const updateTaskProgress = useCallback(
@@ -3517,13 +3575,24 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
           targetId: offerId,
           summary: `${actingMember.displayName} ${decision} shift swap (${offer.offeredByName} → ${offer.claimedByName}).`,
         });
+        for (const recipientId of [offer.offeredByMemberId, offer.claimedByMemberId]) {
+          if (recipientId && recipientId !== actingMember.id) {
+            void createNotification({
+              recipientMemberId: recipientId,
+              type: 'shift',
+              title: `Shift swap ${decision}`,
+              summary: `${actingMember.displayName} ${decision} the swap for ${offer.shiftTitle} on ${offer.shiftDate}.`,
+              linkTo: '/app/schedule',
+            });
+          }
+        }
         return { ok: true };
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, `orgs/${activeOrgId}/shiftSwaps/${offerId}`);
         return { ok: false, error: 'Failed to process shift swap.' };
       }
     },
-    [actingMember, activeOrgId, shiftSwaps, writeAuditLog],
+    [actingMember, activeOrgId, shiftSwaps, createNotification, writeAuditLog],
   );
 
   const cancelShiftSwap = useCallback(
@@ -3656,13 +3725,28 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
           summary: `${actingMember.displayName} reported ${params.severity} ${params.category}: ${params.title}`,
           severity: params.severity === 'critical' || params.severity === 'high' ? 'security' : 'warning',
         });
+        const responders = members.filter(
+          (m) =>
+            m.status === 'active' &&
+            m.id !== actingMember.id &&
+            (m.role === 'owner' || m.role === 'admin' || m.role === 'manager' || m.role === 'safety_officer'),
+        );
+        for (const responder of responders) {
+          void createNotification({
+            recipientMemberId: responder.id,
+            type: 'incident',
+            title: params.category === 'sos_urgent' ? `SOS Alert: ${params.title.trim()}` : `Incident (${params.severity}): ${params.title.trim()}`,
+            summary: `${actingMember.displayName} reported a ${params.severity} ${params.category.replace('_', ' ')}.`,
+            linkTo: '/manager/overview',
+          });
+        }
         return { ok: true, incidentId };
       } catch (err) {
         handleFirestoreError(err, OperationType.CREATE, path);
         return { ok: false };
       }
     },
-    [actingMember, activeOrgId, writeAuditLog],
+    [actingMember, activeOrgId, members, createNotification, writeAuditLog],
   );
 
   const updateIncidentStatus = useCallback(
@@ -3791,36 +3875,6 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
       }
     },
     [actingMember, activeOrgId, members],
-  );
-
-  const createNotification = useCallback(
-    async (params: {
-      recipientMemberId: string;
-      type: NotificationItem['type'];
-      title: string;
-      summary: string;
-      linkTo?: string;
-    }) => {
-      if (!activeOrgId || !params.recipientMemberId) return;
-      const notifId = makeId('notif');
-      const path = `orgs/${activeOrgId}/notifications/${notifId}`;
-      try {
-        await setDoc(doc(db, path), {
-          id: notifId,
-          orgId: activeOrgId,
-          recipientMemberId: params.recipientMemberId,
-          type: params.type,
-          title: params.title.trim().slice(0, 120),
-          summary: params.summary.trim().slice(0, 300),
-          ...(params.linkTo ? { linkTo: params.linkTo.slice(0, 200) } : {}),
-          read: false,
-          createdAt: serverTimestamp(),
-        });
-      } catch (err) {
-        console.warn('Notification create warning:', err);
-      }
-    },
-    [activeOrgId],
   );
 
   const markNotificationRead = useCallback(

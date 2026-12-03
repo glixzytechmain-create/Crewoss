@@ -68,6 +68,7 @@ export default function Attendance() {
     createAttendanceSession,
     updateAttendanceSession,
     recordAttendanceEvent,
+    createNotification,
   } = useCrewOS()
 
   const assignedWorkspaces = useMemo(() => {
@@ -113,7 +114,7 @@ export default function Attendance() {
   const [pin, setPin] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [attemptsLeft, setAttemptsLeft] = useState(3)
+  const [attemptsLeft, setAttemptsLeft] = useState(5)
   const [lockedLeft, setLockedLeft] = useState(0)
   const [lastReceipt, setLastReceipt] = useState<{
     eventId: string
@@ -167,20 +168,24 @@ export default function Attendance() {
       setCoords({ lat, lng, accuracy: accuracyMeters })
 
       const headers = await getAuthHeader()
+      const currentOrgId = org?.id ?? actingMember.orgId
       const geoRes = await fetch('/api/attendance/verify-geofence', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...headers },
         body: JSON.stringify({
+          orgId: currentOrgId,
+          employeeId: actingMember.id,
           workspaceId: activeWorkspace.id,
+          assignedWorkspaceIds: actingMember.workspaceIds ?? [],
           lat,
           lng,
           accuracyMeters,
-          capturedAtIso: new Date(pos.timestamp || Date.now()).toISOString(),
+          observedAtMs: pos.timestamp || Date.now(),
           zones: activeWorkspace.geofences ?? [],
         }),
       })
       const geoJson = await geoRes.json()
-      if (!geoRes.ok || !geoJson.inside) {
+      if (!geoRes.ok || !geoJson.allowed) {
         setGeoResult({
           inside: false,
           distanceMeters: geoJson.distanceMeters ?? 0,
@@ -202,24 +207,53 @@ export default function Attendance() {
       setGeoResult({
         inside: true,
         distanceMeters: geoJson.distanceMeters,
-        matchedZoneId: geoJson.matchedZoneId,
-        matchedZoneName: geoJson.matchedZoneName,
+        matchedZoneId: geoJson.matchedZone?.id,
+        matchedZoneName: geoJson.matchedZone?.name,
         attestationToken: geoJson.attestationToken,
       })
 
+      if (intent === 'clock_out' && org?.requirePinOnClockOut === false && activeSession) {
+        const nowIso = geoJson.serverTimestampIso || new Date().toISOString()
+        await updateAttendanceSession(activeSession.id, {
+          status: 'checked_out',
+          clockOutAt: nowIso,
+        })
+        await recordAttendanceEvent({
+          sessionId: activeSession.id,
+          employeeId: actingMember.id,
+          workspaceId: activeWorkspace.id,
+          eventType: 'clock_out',
+          distanceMeters: geoJson.distanceMeters,
+          accuracyMeters,
+          serverTimestampIso: nowIso,
+        })
+        setLastReceipt({
+          eventId: activeSession.id.slice(0, 8).toUpperCase(),
+          site: activeWorkspace.name,
+          issuer: 'Geofence verified',
+          distance: `${Math.round(geoJson.distanceMeters ?? 0)} m`,
+          timestamp: formatClock(nowIso),
+          intent: 'clock_out',
+        })
+        setStep('done')
+        setBusy(false)
+        return
+      }
+
+      const idempotencyKey = `mk_${actingMember.id}_${activeWorkspace.id}_${intent}_${Date.now()}`
       const challengeRes = await fetch('/api/managerkey/challenge', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...headers },
         body: JSON.stringify({
-          orgId: org?.id ?? actingMember.orgId,
+          orgId: currentOrgId,
           employeeId: actingMember.id,
-          employeeName: actingMember.displayName,
           workspaceId: activeWorkspace.id,
-          workspaceName: activeWorkspace.name,
+          shiftId: todayShift?.id,
           intent,
           primaryManagerId: primaryManager?.id ?? 'manager',
           backupManagerIds: actingMember.managerIds ?? [],
           attestationToken: geoJson.attestationToken,
+          idempotencyKey,
         }),
       })
       const challengeJson = await challengeRes.json()
@@ -229,7 +263,7 @@ export default function Attendance() {
 
       await persistManagerKeyRequest({
         id: challengeJson.challengeId,
-        orgId: org?.id ?? actingMember.orgId,
+        orgId: currentOrgId,
         employeeId: actingMember.id,
         employeeName: actingMember.displayName,
         workspaceId: activeWorkspace.id,
@@ -241,13 +275,23 @@ export default function Attendance() {
         status: 'pending',
         distanceMeters: geoJson.distanceMeters ?? 0,
         accuracyMeters,
-        matchedZoneName: geoJson.matchedZoneName,
+        matchedZoneName: geoJson.matchedZone?.name,
         attempts: 0,
       })
 
+      if (primaryManager?.id && primaryManager.id !== actingMember.id) {
+        void createNotification({
+          recipientMemberId: primaryManager.id,
+          type: 'managerkey',
+          title: `ManagerKey ${intent === 'clock_out' ? 'clock-out' : 'check-in'} request`,
+          summary: `${actingMember.displayName} is on-site at ${activeWorkspace.name} (${Math.round(geoJson.distanceMeters ?? 0)} m) awaiting a 6-digit PIN.`,
+          linkTo: '/manager/managerkey',
+        })
+      }
+
       setChallengeId(challengeJson.challengeId)
       setIssuedExpiresAt(challengeJson.expiresAtIso ?? null)
-      setAttemptsLeft(3)
+      setAttemptsLeft(5)
       setPin('')
       setStep('pin')
     } catch (err) {
@@ -282,11 +326,10 @@ export default function Attendance() {
         headers: { 'Content-Type': 'application/json', ...headers },
         body: JSON.stringify({
           challengeId,
+          orgId: org?.id ?? actingMember.orgId,
+          employeeId: actingMember.id,
+          workspaceId: activeWorkspace.id,
           pin,
-          lat: coords.lat,
-          lng: coords.lng,
-          accuracyMeters: coords.accuracy,
-          zones: activeWorkspace.geofences ?? [],
         }),
       })
       const json = await res.json()
