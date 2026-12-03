@@ -690,7 +690,7 @@ service cloud.firestore {
 
     function isValidWorkforceEvent(data, orgId, eventId) {
       return data.keys().hasAll(['id', 'orgId', 'title', 'description', 'category', 'scope', 'workspaceIds', 'date', 'startTime', 'endTime', 'allDay', 'location', 'mandatory', 'recurrence', 'status', 'organizerMemberId', 'organizerName', 'rsvps', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'orgId', 'title', 'description', 'category', 'scope', 'workspaceIds', 'departmentTag', 'date', 'endDate', 'startTime', 'endTime', 'allDay', 'location', 'meetingUrl', 'mandatory', 'capacity', 'recurrence', 'status', 'organizerMemberId', 'organizerName', 'rsvps', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'orgId', 'title', 'description', 'category', 'scope', 'workspaceIds', 'departmentTag', 'date', 'endDate', 'startTime', 'endTime', 'allDay', 'location', 'meetingUrl', 'mandatory', 'capacity', 'recurrence', 'status', 'organizerMemberId', 'organizerName', 'rsvps', 'checkedInMemberIds', 'createdAt', 'updatedAt'])
         && data.id == eventId
         && data.orgId == orgId
         && isValidString(data.title, 1, 160)
@@ -713,6 +713,7 @@ service cloud.firestore {
         && isValidString(data.organizerMemberId, 1, 128)
         && isValidString(data.organizerName, 1, 120)
         && data.rsvps is map && data.rsvps.size() <= 1000
+        && (!('checkedInMemberIds' in data) || (data.checkedInMemberIds is list && data.checkedInMemberIds.size() <= 500))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -1124,6 +1125,12 @@ service cloud.firestore {
             || (hasActiveOrgAccess(orgId)
               && incoming().diff(existing()).affectedKeys().hasOnly(['rsvps', 'updatedAt'])
               && incoming().rsvps.diff(existing().rsvps).affectedKeys().hasOnly([getMemberId(orgId)]))
+            || (hasActiveOrgAccess(orgId)
+              && getMemberId(orgId) != ''
+              && incoming().diff(existing()).affectedKeys().hasOnly(['checkedInMemberIds', 'updatedAt'])
+              && incoming().checkedInMemberIds.hasAll(existing().get('checkedInMemberIds', []))
+              && incoming().checkedInMemberIds.size() <= existing().get('checkedInMemberIds', []).size() + 1
+              && getMemberId(orgId) in incoming().checkedInMemberIds)
           );
         allow delete: if isValidId(orgId) && isValidId(eventId)
           && (isOrgAdmin(orgId) || hasPerk(orgId, 'manage_events') || hasPerk(orgId, 'manage_shifts'));

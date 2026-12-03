@@ -487,6 +487,8 @@ interface CrewOSContextValue {
     >,
   ) => Promise<void>;
   rsvpWorkforceEvent: (eventId: string, status: EventRsvpStatus) => Promise<void>;
+  checkInWorkforceEvent: (eventId: string) => Promise<void>;
+  sendEventReminder: (eventId: string) => Promise<number>;
   deleteWorkforceEvent: (eventId: string) => Promise<void>;
 
   // Tasks
@@ -4148,6 +4150,56 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
     [actingMember, activeOrgId, events, pushToast],
   );
 
+  const checkInWorkforceEvent = useCallback(
+    async (eventId: string) => {
+      if (!actingMember || !activeOrgId) return;
+      const ev = events.find((e) => e.id === eventId);
+      if (!ev) return;
+      const current = ev.checkedInMemberIds ?? [];
+      if (current.includes(actingMember.id)) return;
+      const path = `orgs/${activeOrgId}/events/${eventId}`;
+      try {
+        await updateDoc(doc(db, path), {
+          checkedInMemberIds: [...current, actingMember.id],
+          updatedAt: serverTimestamp(),
+        });
+        pushToast('success', `Checked in to "${ev.title}".`);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, path);
+      }
+    },
+    [actingMember, activeOrgId, events, pushToast],
+  );
+
+  const sendEventReminder = useCallback(
+    async (eventId: string): Promise<number> => {
+      if (!actingMember || !activeOrgId) return 0;
+      const ev = events.find((e) => e.id === eventId);
+      if (!ev) return 0;
+      const recipients = members.filter(
+        (m) =>
+          m.status === 'active' &&
+          m.id !== actingMember.id &&
+          ev.rsvps?.[m.id] !== 'declined' &&
+          (ev.scope === 'org' ||
+            ev.workspaceIds.length === 0 ||
+            m.workspaceIds.some((wid) => ev.workspaceIds.includes(wid))),
+      );
+      for (const recipient of recipients) {
+        void createNotification({
+          recipientMemberId: recipient.id,
+          type: 'event',
+          title: `Reminder: ${ev.title}`,
+          summary: `${ev.date}${ev.allDay ? ' · All day' : ` · ${ev.startTime}–${ev.endTime}`} · ${ev.location}`,
+          linkTo: '/app/calendar',
+        });
+      }
+      pushToast('success', `Reminder sent to ${recipients.length} crew member(s).`);
+      return recipients.length;
+    },
+    [actingMember, activeOrgId, events, members, createNotification, pushToast],
+  );
+
   const deleteWorkforceEvent = useCallback(
     async (eventId: string) => {
       if (!activeOrgId) return;
@@ -4284,6 +4336,8 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
     createWorkforceEvent,
     updateWorkforceEvent,
     rsvpWorkforceEvent,
+    checkInWorkforceEvent,
+    sendEventReminder,
     deleteWorkforceEvent,
     createTask,
     updateTaskProgress,

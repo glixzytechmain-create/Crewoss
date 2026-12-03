@@ -629,6 +629,7 @@ export interface WorkforceEvent {
   organizerMemberId: string;
   organizerName: string;
   rsvps: Record<string, EventRsvpStatus>;
+  checkedInMemberIds?: string[];
   createdAt?: unknown;
   updatedAt?: unknown;
 }
