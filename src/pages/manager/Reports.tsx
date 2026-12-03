@@ -12,17 +12,40 @@ function csvEscape(val: unknown): string {
   return s
 }
 
+function applyRoundingPolicy(minutes: number, policy?: 'none' | '5m' | '15m'): number {
+  if (!Number.isFinite(minutes) || minutes <= 0) return 0
+  if (policy === '5m') return Math.round(minutes / 5) * 5
+  if (policy === '15m') return Math.round(minutes / 15) * 15
+  return Math.round(minutes)
+}
+
 export default function ManagerReports() {
-  const { workspaces, members, shifts, attendanceSessions, attendanceEvents } = useCrewOS()
+  const { org, actingMember, workspaces, members, shifts, attendanceSessions, attendanceEvents } = useCrewOS()
   const [disputeSummary, setDisputeSummary] = useState<string | null>(null)
 
   const today = new Date().toISOString().slice(0, 10)
+  const roundingPolicy = org?.roundingPolicy ?? 'none'
+  const isOrgWide = actingMember?.role === 'owner' || actingMember?.role === 'admin'
+  const scopedWorkspaces = useMemo(() => {
+    if (isOrgWide || !actingMember || actingMember.workspaceIds.length === 0) return workspaces
+    return workspaces.filter((w) => actingMember.workspaceIds.includes(w.id))
+  }, [isOrgWide, actingMember, workspaces])
+  const scopedWorkspaceIds = useMemo(() => new Set(scopedWorkspaces.map((w) => w.id)), [scopedWorkspaces])
+  const scopedSessions = useMemo(
+    () => attendanceSessions.filter((s) => scopedWorkspaceIds.has(s.workspaceId)),
+    [attendanceSessions, scopedWorkspaceIds],
+  )
+  const scopedEvents = useMemo(
+    () => attendanceEvents.filter((e) => scopedWorkspaceIds.has(e.workspaceId)),
+    [attendanceEvents, scopedWorkspaceIds],
+  )
+
   const memberMap = useMemo(() => new Map(members.map((m) => [m.id, m])), [members])
   const workspaceMap = useMemo(() => new Map(workspaces.map((w) => [w.id, w])), [workspaces])
 
   const chartData = useMemo(() => {
-    return workspaces.map((ws) => {
-      const activeCount = attendanceSessions.filter(
+    return scopedWorkspaces.map((ws) => {
+      const activeCount = scopedSessions.filter(
         (s) => s.workspaceId === ws.id && (s.status === 'checked_in' || s.status === 'on_break'),
       ).length
       const scheduledCount = shifts.filter(
@@ -34,7 +57,7 @@ export default function ManagerReports() {
         scheduled: scheduledCount,
       }
     })
-  }, [workspaces, attendanceSessions, shifts, today])
+  }, [scopedWorkspaces, scopedSessions, shifts, today])
 
   const handleDownloadCsv = () => {
     const header = [
@@ -45,20 +68,38 @@ export default function ManagerReports() {
       'ClockInAt',
       'ClockOutAt',
       'BreakMinutes',
+      'RawNetMinutes',
+      'RoundedNetMinutes',
+      'PayableHours',
+      'RoundingPolicy',
       'VerificationMethod',
       'DistanceMeters',
     ]
-    const rows = attendanceSessions.map((s) => [
-      s.id,
-      memberMap.get(s.employeeId)?.displayName ?? s.employeeId,
-      workspaceMap.get(s.workspaceId)?.name ?? s.workspaceId,
-      s.status,
-      s.clockInAt,
-      s.clockOutAt ?? '',
-      s.breakMinutes,
-      s.verificationMethod,
-      s.distanceMeters ?? '',
-    ])
+    const rows = scopedSessions.map((s) => {
+      const startMs = new Date(s.clockInAt).getTime()
+      const endMs = s.clockOutAt ? new Date(s.clockOutAt).getTime() : NaN
+      const rawNet =
+        Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs
+          ? Math.max(0, (endMs - startMs) / 60_000 - (s.breakMinutes ?? 0))
+          : 0
+      const roundedNet = applyRoundingPolicy(rawNet, roundingPolicy)
+      const payableHours = (roundedNet / 60).toFixed(2)
+      return [
+        s.id,
+        memberMap.get(s.employeeId)?.displayName ?? s.employeeId,
+        workspaceMap.get(s.workspaceId)?.name ?? s.workspaceId,
+        s.status,
+        s.clockInAt,
+        s.clockOutAt ?? '',
+        s.breakMinutes,
+        Math.round(rawNet),
+        roundedNet,
+        payableHours,
+        roundingPolicy,
+        s.verificationMethod,
+        s.distanceMeters ?? '',
+      ]
+    })
     const csv = [header, ...rows].map((r) => r.map(csvEscape).join(',')).join('\n')
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
     const url = URL.createObjectURL(blob)
@@ -70,13 +111,13 @@ export default function ManagerReports() {
   }
 
   const handleDisputeSummary = () => {
-    const verifiedCount = attendanceSessions.filter((s) => s.verificationMethod === 'managerkey_pin').length
-    const deniedCount = attendanceEvents.filter(
+    const verifiedCount = scopedSessions.filter((s) => s.verificationMethod === 'managerkey_pin').length
+    const deniedCount = scopedEvents.filter(
       (e) => e.eventType === 'geofence_denied' || e.eventType === 'pin_failed',
     ).length
-    const pendingCorrections = attendanceEvents.filter((e) => e.eventType === 'correction_requested').length
+    const pendingCorrections = scopedEvents.filter((e) => e.eventType === 'correction_requested').length
     setDisputeSummary(
-      `Payroll Dispute Audit (${today}): ${verifiedCount} ManagerKey-verified session(s) on record. ${deniedCount} denied attempt(s) excluded from payable hours; ${pendingCorrections} missed-punch correction(s) pending review.`,
+      `Payroll Dispute Audit (${today} · rounding: ${roundingPolicy}): ${verifiedCount} ManagerKey-verified session(s) on record. ${deniedCount} denied attempt(s) excluded from payable hours; ${pendingCorrections} missed-punch correction(s) pending review.`,
     )
   }
 
@@ -85,7 +126,7 @@ export default function ManagerReports() {
       <PageHeader
         eyebrow="Manager"
         title="Reports & Payroll"
-        meta={`${attendanceSessions.length} session(s) · audit-backed exports`}
+        meta={`${scopedSessions.length} session(s) · rounding: ${roundingPolicy} · audit-backed exports`}
         actions={
           <div className="flex flex-wrap gap-2">
             <button

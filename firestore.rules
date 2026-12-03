@@ -47,6 +47,14 @@ service cloud.firestore {
       return /databases/$(database)/documents/orgs/$(orgId)/invites/$(inviteId);
     }
 
+    function channelPath(orgId, channelId) {
+      return /databases/$(database)/documents/orgs/$(orgId)/channels/$(channelId);
+    }
+
+    function memberPath(orgId, memberId) {
+      return /databases/$(database)/documents/orgs/$(orgId)/members/$(memberId);
+    }
+
     function hasActiveOrgAccess(orgId) {
       return isSignedIn()
         && exists(userLinkPath(orgId))
@@ -81,6 +89,56 @@ service cloud.firestore {
         && 'permissions' in get(userLinkPath(orgId)).data
         && get(userLinkPath(orgId)).data.permissions is list
         && perk in get(userLinkPath(orgId)).data.permissions
+      );
+    }
+
+    // Channel membership / scope access gate (used by channel messages)
+    function canMemberAccessChannelData(memberData, channelData) {
+      return (
+        channelData.kind == 'workspace' &&
+        'workspaceIds' in memberData &&
+        memberData.workspaceIds is list && (
+          ('workspaceId' in channelData && channelData.workspaceId in memberData.workspaceIds) ||
+          ('scopeId' in channelData && channelData.scopeId in memberData.workspaceIds)
+        )
+      ) || (
+        channelData.kind == 'department' &&
+        'scopeId' in channelData && (
+          ('departmentIds' in memberData && memberData.departmentIds is list && channelData.scopeId in memberData.departmentIds) ||
+          ('chatModerationDepartmentIds' in memberData && memberData.chatModerationDepartmentIds is list && channelData.scopeId in memberData.chatModerationDepartmentIds)
+        )
+      ) || (
+        channelData.kind == 'team' &&
+        'teamIds' in memberData &&
+        memberData.teamIds is list &&
+        'scopeId' in channelData &&
+        channelData.scopeId in memberData.teamIds
+      );
+    }
+
+    function canAccessChannelData(orgId, channelData) {
+      return channelData.kind == 'announcement' ||
+        (
+          getMemberId(orgId) != '' && (
+            getMemberId(orgId) in channelData.memberIds ||
+            (
+              exists(memberPath(orgId, getMemberId(orgId))) &&
+              canMemberAccessChannelData(
+                get(memberPath(orgId, getMemberId(orgId))).data,
+                channelData
+              )
+            )
+          )
+        );
+    }
+
+    function canAccessChannel(orgId, channelId) {
+      return hasActiveOrgAccess(orgId) && (
+        isOrgAdmin(orgId) ||
+        (
+          exists(channelPath(orgId, channelId)) &&
+          canAccessChannelData(orgId, get(channelPath(orgId, channelId)).data)
+        )
       );
     }
 
@@ -931,18 +989,18 @@ service cloud.firestore {
         allow delete: if false;
 
         match /messages/{messageId} {
-          allow get: if isValidId(orgId) && isValidId(channelId) && isValidId(messageId) && hasActiveOrgAccess(orgId);
-          allow list: if hasActiveOrgAccess(orgId) && resource.data.orgId == orgId && resource.data.channelId == channelId;
-          allow create: if isValidId(orgId) && isValidId(channelId) && isValidId(messageId) && isValidChannelMessage(incoming(), orgId, channelId, messageId) && incoming().createdAt == request.time && hasActiveOrgAccess(orgId) && (
+          allow get: if isValidId(orgId) && isValidId(channelId) && isValidId(messageId) && canAccessChannel(orgId, channelId);
+          allow list: if canAccessChannel(orgId, channelId) && resource.data.orgId == orgId && resource.data.channelId == channelId;
+          allow create: if isValidId(orgId) && isValidId(channelId) && isValidId(messageId) && isValidChannelMessage(incoming(), orgId, channelId, messageId) && incoming().createdAt == request.time && canAccessChannel(orgId, channelId) && (
             isOrgAdmin(orgId) ||
             (
               hasPerk(orgId, 'manage_channels') &&
-              'manager' in get(/databases/$(database)/documents/orgs/$(orgId)/channels/$(channelId)).data.postRoles
+              'manager' in get(channelPath(orgId, channelId)).data.postRoles
             ) ||
             (
               incoming().authorMemberId == getMemberId(orgId) &&
-              get(/databases/$(database)/documents/orgs/$(orgId)/channels/$(channelId)).data.kind != 'announcement' &&
-              'employee' in get(/databases/$(database)/documents/orgs/$(orgId)/channels/$(channelId)).data.postRoles
+              get(channelPath(orgId, channelId)).data.kind != 'announcement' &&
+              'employee' in get(channelPath(orgId, channelId)).data.postRoles
             )
           );
           allow update: if isValidId(orgId) && isValidId(channelId) && isValidId(messageId) && isValidChannelMessage(incoming(), orgId, channelId, messageId) && hasPerk(orgId, 'manage_channels') && incoming().createdAt == existing().createdAt && incoming().diff(existing()).affectedKeys().hasOnly(['pinned', 'deleted', 'moderatedBy']);
