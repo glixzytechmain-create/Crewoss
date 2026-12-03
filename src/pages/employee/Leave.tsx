@@ -13,12 +13,22 @@ function tomorrowIso(): string {
 }
 
 export default function EmployeeLeave() {
-  const { org, actingMember, leaveRequests, shifts, submitLeaveRequest } = useCrewOS()
+  const { org, actingMember, members, leaveRequests, shifts, submitLeaveRequest, decideLeaveRequest } = useCrewOS()
 
   const myRequests = useMemo(() => {
     if (!actingMember) return []
     return leaveRequests.filter((l) => l.employeeId === actingMember.id)
   }, [actingMember, leaveRequests])
+
+  const memberNameMap = useMemo(() => new Map(members.map((m) => [m.id, m.displayName])), [members])
+
+  const approvedTeamCalendar = useMemo(() => {
+    const today = new Date().toISOString().slice(0, 10)
+    return leaveRequests
+      .filter((l) => l.status === 'approved' && l.endDate >= today)
+      .sort((a, b) => a.startDate.localeCompare(b.startDate))
+      .slice(0, 10)
+  }, [leaveRequests])
 
   const defaultDate = useMemo(() => tomorrowIso(), [])
   const [category, setCategory] = useState<LeaveCategory>('annual')
@@ -242,19 +252,49 @@ export default function EmployeeLeave() {
                         {r.hasCoverageConflict ? ' · Coverage conflict flagged' : ''}
                       </div>
                     </div>
-                    <Tag
-                      tone={
-                        r.status === 'approved'
-                          ? 'green'
-                          : r.status === 'rejected'
-                            ? 'red'
-                            : r.status === 'changes_requested'
-                              ? 'amber'
-                              : 'orange'
-                      }
-                    >
-                      {r.status.replace('_', ' ')}
-                    </Tag>
+                    <div className="flex items-center gap-2">
+                      {r.status === 'pending' && (
+                        <button
+                          type="button"
+                          onClick={() => void decideLeaveRequest(r.id, 'cancelled', '')}
+                          className="border border-rule bg-white px-2 py-1 font-mono text-[10px] uppercase text-muted hover:border-red hover:text-red"
+                        >
+                          Cancel
+                        </button>
+                      )}
+                      <Tag
+                        tone={
+                          r.status === 'approved'
+                            ? 'green'
+                            : r.status === 'rejected' || r.status === 'cancelled'
+                              ? 'red'
+                              : r.status === 'changes_requested'
+                                ? 'amber'
+                                : 'orange'
+                        }
+                      >
+                        {r.status.replace('_', ' ')}
+                      </Tag>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </SectionCard>
+
+          <SectionCard title="Team leave calendar" eyebrow="Privacy-safe · Approved only">
+            {approvedTeamCalendar.length === 0 ? (
+              <p className="py-4 text-center text-[12px] text-muted">No upcoming approved team leave.</p>
+            ) : (
+              <ul className="divide-y divide-rule">
+                {approvedTeamCalendar.map((l) => (
+                  <li key={l.id} className="flex items-center justify-between py-2 text-[12px]">
+                    <span className="font-medium text-ink">
+                      {memberNameMap.get(l.employeeId) ?? 'Teammate'}
+                    </span>
+                    <span className="font-mono text-[11px] text-muted">
+                      {l.startDate === l.endDate ? l.startDate : `${l.startDate} → ${l.endDate}`}
+                    </span>
                   </li>
                 ))}
               </ul>

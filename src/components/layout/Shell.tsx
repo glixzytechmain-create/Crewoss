@@ -1,7 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { NavLink, Outlet, Link, useLocation, useNavigate } from 'react-router'
 import { motion, AnimatePresence } from 'motion/react'
-import { Bell, LogOut, MoreHorizontal, X } from 'lucide-react'
+import { Bell, LogOut, MoreHorizontal, WifiOff, X } from 'lucide-react'
 import { NAV, type Surface } from './nav'
 import { cn } from '@/lib/utils'
 import { Logo } from '@/components/ui/Logo'
@@ -17,6 +17,18 @@ export default function Shell({ surface }: { surface: Surface }) {
   const overflowItems = items.slice(4)
   const [moreOpen, setMoreOpen] = useState(false)
   const [notifOpen, setNotifOpen] = useState(false)
+  const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true))
+
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true)
+    const onOffline = () => setIsOnline(false)
+    window.addEventListener('online', onOnline)
+    window.addEventListener('offline', onOffline)
+    return () => {
+      window.removeEventListener('online', onOnline)
+      window.removeEventListener('offline', onOffline)
+    }
+  }, [])
 
   const {
     org,
@@ -49,6 +61,12 @@ export default function Shell({ surface }: { surface: Surface }) {
 
   return (
     <div className="flex h-full bg-paper">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:bg-ink focus:px-3 focus:py-2 focus:font-mono focus:text-[11px] focus:uppercase focus:text-paper"
+      >
+        Skip to main content
+      </a>
       <aside className="hidden w-60 shrink-0 flex-col border-r border-rule bg-paper-2 md:flex">
         <div className="flex h-16 items-center justify-between border-b border-rule px-4">
           <Link to="/" aria-label="CrewOS home">
@@ -218,8 +236,17 @@ export default function Shell({ surface }: { surface: Surface }) {
           </div>
         </div>
 
-        <main className="flex-1 overflow-y-auto overflow-x-hidden px-4 py-5 pb-24 sm:px-6 md:px-8 md:py-7 md:pb-8">
+        <main id="main-content" className="flex-1 overflow-y-auto overflow-x-hidden px-4 py-5 pb-24 sm:px-6 md:px-8 md:py-7 md:pb-8">
           <div className="mx-auto flex min-h-full w-full max-w-[1160px] flex-col justify-between 2xl:max-w-[1360px]">
+            {!isOnline && (
+              <div
+                role="status"
+                className="mb-4 flex items-center gap-2 border border-amber bg-amber/10 px-3 py-2 font-mono text-[11px] uppercase tracking-[0.08em] text-amber"
+              >
+                <WifiOff className="size-3.5 shrink-0" />
+                Offline mode — check-in and live sync require connectivity.
+              </div>
+            )}
             <AnimatePresence mode="wait">
               <motion.div
                 key={loc.pathname}

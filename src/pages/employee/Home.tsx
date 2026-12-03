@@ -14,6 +14,7 @@ import {
 import { PageHeader, SectionCard } from '@/components/ui/PageHeader'
 import { StatusDot, Tag } from '@/components/ui/StatusDot'
 import { useCrewOS } from '@/context/CrewOSContext'
+import { getAuthHeader } from '@/lib/firebase'
 import { cn } from '@/lib/utils'
 
 function todayIsoDate(): string {
@@ -57,6 +58,9 @@ export default function EmployeeHome() {
   const [hoPending, setHoPending] = useState('')
   const [hoNext, setHoNext] = useState('')
   const [savingHo, setSavingHo] = useState(false)
+  const [askQuestion, setAskQuestion] = useState('')
+  const [askAnswer, setAskAnswer] = useState<string | null>(null)
+  const [askBusy, setAskBusy] = useState(false)
 
   const today = todayIsoDate()
 
@@ -454,6 +458,63 @@ export default function EmployeeHome() {
             </div>
           )
         })()}
+      </SectionCard>
+
+      <SectionCard title="Ask Crew" eyebrow="Personal schedule, leave & tasks">
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault()
+            if (!askQuestion.trim() || !actingMember) return
+            setAskBusy(true)
+            setAskAnswer(null)
+            try {
+              const headers = await getAuthHeader()
+              const res = await fetch('/api/ai/ask-crew', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', ...headers },
+                body: JSON.stringify({
+                  question: askQuestion.trim(),
+                  orgName: org?.name ?? 'CrewOS',
+                  date: today,
+                  evidence: {
+                    members: [actingMember],
+                    shifts: shifts.filter((s) => s.assignedMemberId === actingMember.id),
+                    attendanceSessions: attendanceSessions.filter((s) => s.employeeId === actingMember.id),
+                    leaveRequests: leaveRequests.filter((l) => l.employeeId === actingMember.id),
+                    tasks: tasks.filter((t) => t.assigneeMemberId === actingMember.id),
+                    workspaces,
+                  },
+                }),
+              })
+              const json = await res.json()
+              setAskAnswer(json.answer || json.error || 'Unable to answer right now.')
+            } catch {
+              setAskAnswer('Unable to reach Ask Crew right now.')
+            } finally {
+              setAskBusy(false)
+            }
+          }}
+          className="flex flex-wrap gap-2"
+        >
+          <input
+            type="text"
+            value={askQuestion}
+            onChange={(e) => setAskQuestion(e.target.value)}
+            placeholder="e.g., What is my coverage or open tasks today?"
+            aria-label="Ask Crew a question"
+            className="min-h-[40px] min-w-[200px] flex-1 border border-rule bg-paper px-3 text-[13px] text-ink"
+          />
+          <button
+            type="submit"
+            disabled={askBusy || !askQuestion.trim()}
+            className="min-h-[40px] bg-ink px-4 font-mono text-[10px] uppercase tracking-[0.08em] text-paper hover:bg-orange disabled:opacity-50"
+          >
+            {askBusy ? 'Asking…' : 'Ask'}
+          </button>
+        </form>
+        {askAnswer && (
+          <div className="mt-3 border border-rule bg-paper-2 p-3 text-[13px] text-ink-2">{askAnswer}</div>
+        )}
       </SectionCard>
     </div>
   )

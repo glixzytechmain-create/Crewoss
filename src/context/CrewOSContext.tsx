@@ -2914,6 +2914,11 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
               actorMemberId: actingMember.id,
               createdAt: serverTimestamp(),
             });
+          } else if (decision === 'cancelled' && reqData.status === 'pending') {
+            tx.update(reqRef, {
+              status: 'cancelled',
+              updatedAt: serverTimestamp(),
+            });
           } else {
             tx.update(reqRef, {
               status: decision,

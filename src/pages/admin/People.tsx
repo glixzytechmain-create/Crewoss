@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import QRCode from 'qrcode'
 import { Check, Copy, Link2, Plus, Shield, UserMinus, UserPlus } from 'lucide-react'
 import { toast } from 'sonner'
 import { PageHeader, SectionCard } from '@/components/ui/PageHeader'
@@ -38,6 +39,25 @@ export default function AdminPeople() {
   const [inviteRole, setInviteRole] = useState<'employee' | 'manager' | 'admin'>('employee')
   const [inviteWsId, setInviteWsId] = useState('')
   const [inviteUrl, setInviteUrl] = useState<string | null>(null)
+  const [inviteQrUrl, setInviteQrUrl] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!inviteUrl) {
+      setInviteQrUrl(null)
+      return
+    }
+    let cancelled = false
+    QRCode.toDataURL(inviteUrl, { width: 140, margin: 1 })
+      .then((url) => {
+        if (!cancelled) setInviteQrUrl(url)
+      })
+      .catch(() => {
+        if (!cancelled) setInviteQrUrl(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [inviteUrl])
   const [displayName, setDisplayName] = useState('')
   const [email, setEmail] = useState('')
   const [tempPassword, setTempPassword] = useState(() => generateTempPassword())
@@ -205,8 +225,17 @@ export default function AdminPeople() {
           </form>
 
           {inviteUrl && (
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border border-green/30 bg-green/5 px-3 py-2 font-mono text-[11px] text-ink">
-              <span className="truncate">{inviteUrl}</span>
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border border-green/30 bg-green/5 px-3 py-2.5 font-mono text-[11px] text-ink">
+              <div className="flex min-w-0 flex-1 items-center gap-3">
+                {inviteQrUrl && (
+                  <img
+                    src={inviteQrUrl}
+                    alt="Invite QR code"
+                    className="size-16 shrink-0 border border-rule bg-white p-1"
+                  />
+                )}
+                <span className="truncate">{inviteUrl}</span>
+              </div>
               <button
                 type="button"
                 onClick={async () => {

@@ -20,6 +20,7 @@ export default function ManagerTasks() {
   const [checklistText, setChecklistText] = useState('')
   const [saving, setSaving] = useState(false)
   const [statusFilter, setStatusFilter] = useState<'all' | 'submitted' | 'overdue' | 'rework'>('all')
+  const [viewMode, setViewMode] = useState<'list' | 'kanban'>('list')
 
   const today = new Date().toISOString().slice(0, 10)
   const memberMap = useMemo(() => new Map(members.map((m) => [m.id, m])), [members])
@@ -208,25 +209,107 @@ export default function ManagerTasks() {
         title="All site tasks"
         eyebrow="Checklist & verification"
         action={
-          <div className="flex border border-rule bg-paper">
-            {(['all', 'submitted', 'overdue', 'rework'] as const).map((f) => (
-              <button
-                key={f}
-                type="button"
-                onClick={() => setStatusFilter(f)}
-                className={cn(
-                  'px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.08em]',
-                  statusFilter === f ? 'bg-ink text-paper' : 'text-muted hover:text-ink',
-                )}
-              >
-                {f}
-              </button>
-            ))}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex border border-rule bg-paper">
+              {(['list', 'kanban'] as const).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => setViewMode(mode)}
+                  className={cn(
+                    'px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.08em]',
+                    viewMode === mode ? 'bg-ink text-paper' : 'text-muted hover:text-ink',
+                  )}
+                >
+                  {mode}
+                </button>
+              ))}
+            </div>
+            <div className="flex border border-rule bg-paper">
+              {(['all', 'submitted', 'overdue', 'rework'] as const).map((f) => (
+                <button
+                  key={f}
+                  type="button"
+                  onClick={() => setStatusFilter(f)}
+                  className={cn(
+                    'px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.08em]',
+                    statusFilter === f ? 'bg-ink text-paper' : 'text-muted hover:text-ink',
+                  )}
+                >
+                  {f}
+                </button>
+              ))}
+            </div>
           </div>
         }
       >
         {filteredTasks.length === 0 ? (
           <p className="py-6 text-center text-[13px] text-muted">No tasks match this filter.</p>
+        ) : viewMode === 'kanban' ? (
+          <div className="grid gap-3 md:grid-cols-4">
+            {(
+              [
+                { key: 'open', label: 'Open', match: (s: string) => s === 'open' },
+                { key: 'in_progress', label: 'In Progress', match: (s: string) => s === 'in_progress' },
+                { key: 'submitted', label: 'Submitted', match: (s: string) => s === 'submitted' },
+                { key: 'done', label: 'Verified / Rework', match: (s: string) => s === 'verified' || s === 'rework' },
+              ] as const
+            ).map((col) => {
+              const colTasks = filteredTasks.filter((t) => col.match(t.status))
+              return (
+                <div key={col.key} className="border border-rule bg-paper-2 p-3">
+                  <div className="mb-2 flex items-center justify-between border-b border-rule pb-1.5">
+                    <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-ink">{col.label}</span>
+                    <span className="font-mono text-[10px] text-muted">{colTasks.length}</span>
+                  </div>
+                  <div className="space-y-2">
+                    {colTasks.length === 0 ? (
+                      <p className="py-4 text-center text-[11px] text-muted">Empty</p>
+                    ) : (
+                      colTasks.map((t) => {
+                        const emp = memberMap.get(t.assigneeMemberId)
+                        const site = workspaceMap.get(t.workspaceId)
+                        const overdue = isOverdue(t)
+                        return (
+                          <div key={t.id} className="border border-rule bg-paper p-2.5 space-y-1.5">
+                            <div className="text-[12px] font-medium text-ink">{t.title}</div>
+                            <div className="font-mono text-[10px] text-muted">
+                              {emp?.displayName ?? 'Unassigned'} · {site?.code ?? site?.name ?? 'Site'} · {t.dueDate}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1">
+                              {overdue && <Tag tone="red">Overdue</Tag>}
+                              {t.status === 'rework' && <Tag tone="amber">Rework</Tag>}
+                              {t.status === 'verified' && <Tag tone="green">Verified</Tag>}
+                              {t.status === 'submitted' && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => void updateTaskProgress(t.id, 'verified', t.checklistItems, 'Verified')}
+                                    className="border border-rule bg-white px-2 py-0.5 font-mono text-[9px] uppercase text-green hover:border-green"
+                                  >
+                                    Verify
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void updateTaskProgress(t.id, 'rework', t.checklistItems, 'Please double check steps.')
+                                    }
+                                    className="border border-rule bg-white px-2 py-0.5 font-mono text-[9px] uppercase text-amber hover:border-amber"
+                                  >
+                                    Rework
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        )
+                      })
+                    )}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
         ) : (
           <ul className="divide-y divide-rule">
             {filteredTasks.map((t) => {
