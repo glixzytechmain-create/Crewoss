@@ -16,6 +16,7 @@ const CrewChat = lazy(() => import('@/pages/employee/Chat'));
 const EmployeeLeave = lazy(() => import('@/pages/employee/Leave'));
 const EmployeeTasks = lazy(() => import('@/pages/employee/Tasks'));
 const EmployeeWorkstation = lazy(() => import('@/pages/employee/Workstation'));
+const EmployeeCulture = lazy(() => import('@/pages/employee/Culture'));
 const EmployeeProfile = lazy(() => import('@/pages/employee/Profile'));
 
 const ManagerOverview = lazy(() => import('@/pages/manager/Overview'));
@@ -153,6 +154,7 @@ export default function App() {
               <Route path="leave" element={<EmployeeLeave />} />
               <Route path="tasks" element={<EmployeeTasks />} />
               <Route path="hub" element={<EmployeeWorkstation />} />
+              <Route path="culture" element={<EmployeeCulture />} />
               <Route path="profile" element={<EmployeeProfile />} />
             </Route>
 

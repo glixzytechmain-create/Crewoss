@@ -5,19 +5,15 @@ import {
   Calendar,
   Check,
   Clock,
-  HeartHandshake,
   MapPin,
   MessageSquare,
   Plane,
   ShieldAlert,
-  Smile,
   Sparkles,
 } from 'lucide-react'
-import { toast } from 'sonner'
 import { PageHeader, SectionCard } from '@/components/ui/PageHeader'
 import { StatusDot, Tag } from '@/components/ui/StatusDot'
 import { useCrewOS } from '@/context/CrewOSContext'
-import type { KudoEntry } from '@/types/crewos'
 import { cn } from '@/lib/utils'
 
 function todayIsoDate(): string {
@@ -44,7 +40,6 @@ export default function EmployeeHome() {
   const {
     org,
     actingMember,
-    members,
     workspaces,
     shifts,
     tasks,
@@ -55,8 +50,6 @@ export default function EmployeeHome() {
     updateTaskProgress,
     submitShiftHandover,
     acknowledgeShiftHandover,
-    submitPulse,
-    sendKudo,
   } = useCrewOS()
 
   const [showHandoverForm, setShowHandoverForm] = useState(false)
@@ -64,12 +57,6 @@ export default function EmployeeHome() {
   const [hoPending, setHoPending] = useState('')
   const [hoNext, setHoNext] = useState('')
   const [savingHo, setSavingHo] = useState(false)
-  const [pulseMood, setPulseMood] = useState(4)
-  const [pulseNote, setPulseNote] = useState('')
-  const [pulseSent, setPulseSent] = useState(false)
-  const [kudoToId, setKudoToId] = useState('')
-  const [kudoCat, setKudoCat] = useState<KudoEntry['category']>('teamwork')
-  const [kudoMsg, setKudoMsg] = useState('')
 
   const today = todayIsoDate()
 
@@ -468,131 +455,6 @@ export default function EmployeeHome() {
           )
         })()}
       </SectionCard>
-
-      {/* CrewPulse (ADV-03) & Crew Recognition (ADV-07) */}
-      <div className="grid gap-5 lg:grid-cols-2">
-        <SectionCard title="CrewPulse" eyebrow="Optional & anonymous">
-          {pulseSent ? (
-            <p className="py-4 text-[13px] text-green">
-              Thank you — your anonymous pulse check-in was recorded (only shown in aggregates of 5+ responses).
-            </p>
-          ) : (
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault()
-                await submitPulse({
-                  mood: pulseMood,
-                  note: pulseNote.trim() || undefined,
-                  workspaceId: primaryWorkspace?.id,
-                })
-                setPulseNote('')
-                setPulseSent(true)
-              }}
-              className="space-y-3"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 text-[13px] text-ink-2">
-                  <Smile className="size-4 text-orange" /> How is today&apos;s workload &amp; shift flow?
-                </span>
-                <div className="flex gap-1">
-                  {[1, 2, 3, 4, 5].map((n) => (
-                    <button
-                      key={n}
-                      type="button"
-                      onClick={() => setPulseMood(n)}
-                      className={cn(
-                        'size-8 border font-mono text-[12px]',
-                        pulseMood === n ? 'border-ink bg-ink text-paper' : 'border-rule bg-paper text-ink',
-                      )}
-                    >
-                      {n}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <input
-                type="text"
-                value={pulseNote}
-                onChange={(e) => setPulseNote(e.target.value)}
-                placeholder="Optional anonymous suggestion…"
-                className="min-h-[38px] w-full border border-rule bg-paper px-3 text-[13px] text-ink"
-              />
-              <button
-                type="submit"
-                className="min-h-[36px] bg-ink px-4 font-mono text-[10px] uppercase tracking-[0.08em] text-paper hover:bg-orange"
-              >
-                Submit anonymous pulse
-              </button>
-            </form>
-          )}
-        </SectionCard>
-
-        <SectionCard title="Send Crew Kudos" eyebrow="Peer recognition">
-          <form
-            onSubmit={async (e) => {
-              e.preventDefault()
-              const targetId = kudoToId || members.find((m) => m.id !== actingMember.id)?.id
-              if (!targetId || kudoMsg.trim().length < 2) return
-              const res = await sendKudo({
-                toMemberId: targetId,
-                category: kudoCat,
-                message: kudoMsg.trim(),
-              })
-              if (res.ok) {
-                toast.success('Kudo sent!')
-                setKudoMsg('')
-              } else {
-                toast.error(res.error || 'Could not send kudo')
-              }
-            }}
-            className="space-y-2.5"
-          >
-            <div className="grid grid-cols-2 gap-2">
-              <select
-                aria-label="Teammate"
-                value={kudoToId || members.find((m) => m.id !== actingMember.id)?.id || ''}
-                onChange={(e) => setKudoToId(e.target.value)}
-                className="min-h-[38px] border border-rule bg-paper px-2.5 text-[13px] text-ink"
-              >
-                {members
-                  .filter((m) => m.id !== actingMember.id)
-                  .map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.displayName}
-                    </option>
-                  ))}
-              </select>
-              <select
-                aria-label="Kudo category"
-                value={kudoCat}
-                onChange={(e) => setKudoCat(e.target.value as KudoEntry['category'])}
-                className="min-h-[38px] border border-rule bg-paper px-2.5 text-[13px] text-ink"
-              >
-                <option value="teamwork">Teamwork</option>
-                <option value="safety">Safety</option>
-                <option value="reliability">Reliability</option>
-                <option value="craft">Craft</option>
-              </select>
-            </div>
-            <div className="flex gap-2">
-              <input
-                type="text"
-                value={kudoMsg}
-                onChange={(e) => setKudoMsg(e.target.value)}
-                placeholder="Appreciate a teammate's help today…"
-                className="min-h-[38px] flex-1 border border-rule bg-paper px-3 text-[13px] text-ink"
-              />
-              <button
-                type="submit"
-                disabled={kudoMsg.trim().length < 2 || members.length < 2}
-                className="inline-flex min-h-[38px] items-center gap-1.5 bg-ink px-3.5 font-mono text-[10px] uppercase tracking-[0.08em] text-paper hover:bg-orange disabled:opacity-50"
-              >
-                <HeartHandshake className="size-3.5" /> Send
-              </button>
-            </div>
-          </form>
-        </SectionCard>
-      </div>
     </div>
   )
 }

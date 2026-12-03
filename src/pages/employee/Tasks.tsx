@@ -10,6 +10,7 @@ export default function EmployeeTasks() {
   const { actingMember, tasks, workspaces, updateTaskProgress } = useCrewOS()
   const [filter, setFilter] = useState<'all' | 'open' | 'done'>('all')
   const [busyId, setBusyId] = useState<string | null>(null)
+  const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({})
 
   const workspaceMap = useMemo(() => new Map(workspaces.map((w) => [w.id, w.name])), [workspaces])
 
@@ -165,7 +166,37 @@ export default function EmployeeTasks() {
                   {t.verificationComment && (
                     <div className="ml-8 mt-2 flex items-start gap-2 border border-rule bg-paper-2 px-3 py-2 text-[12px] text-ink-2">
                       <MessageSquareWarning className="mt-0.5 size-3.5 shrink-0 text-orange" />
-                      <span>Supervisor note: {t.verificationComment}</span>
+                      <span>Note: {t.verificationComment}</span>
+                    </div>
+                  )}
+
+                  {t.status !== 'verified' && (
+                    <div className="ml-8 mt-2 flex gap-2">
+                      <input
+                        type="text"
+                        value={noteDrafts[t.id] ?? ''}
+                        onChange={(e) => setNoteDrafts((prev) => ({ ...prev, [t.id]: e.target.value }))}
+                        placeholder="Add progress note for supervisor…"
+                        className="min-h-[34px] flex-1 border border-rule bg-paper px-2.5 text-[12px] text-ink"
+                      />
+                      <button
+                        type="button"
+                        disabled={busyId === t.id || !(noteDrafts[t.id] ?? '').trim()}
+                        onClick={async () => {
+                          const comment = (noteDrafts[t.id] ?? '').trim()
+                          if (!comment) return
+                          setBusyId(t.id)
+                          try {
+                            await updateTaskProgress(t.id, t.status, t.checklistItems, comment)
+                            setNoteDrafts((prev) => ({ ...prev, [t.id]: '' }))
+                          } finally {
+                            setBusyId(null)
+                          }
+                        }}
+                        className="border border-rule-2 bg-white px-2.5 font-mono text-[10px] uppercase text-ink hover:border-ink disabled:opacity-50"
+                      >
+                        Save note
+                      </button>
                     </div>
                   )}
                 </li>

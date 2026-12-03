@@ -1,12 +1,11 @@
 import { useMemo, useState } from 'react'
-import { Award, Check, HeartHandshake, Plus, Smartphone } from 'lucide-react'
+import { Check, Smartphone } from 'lucide-react'
 import { PageHeader, SectionCard } from '@/components/ui/PageHeader'
 import { Tag } from '@/components/ui/StatusDot'
 import { useCrewOS } from '@/context/CrewOSContext'
 
 export default function EmployeeProfile() {
-  const { user, actingMember, workspaces, departments, skills, kudos, completeMyOnboarding, addSelfReportedSkill } =
-    useCrewOS()
+  const { user, actingMember, workspaces, departments, completeMyOnboarding } = useCrewOS()
 
   const primarySite = useMemo(() => {
     if (!actingMember) return workspaces[0]
@@ -23,19 +22,6 @@ export default function EmployeeProfile() {
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
   const [error, setError] = useState('')
-  const [skillName, setSkillName] = useState('')
-  const [skillCategory, setSkillCategory] = useState('Safety')
-  const [skillNotes, setSkillNotes] = useState('')
-  const [addingSkill, setAddingSkill] = useState(false)
-
-  const mySkills = useMemo(
-    () => (actingMember ? skills.filter((s) => s.employeeId === actingMember.id) : []),
-    [actingMember, skills],
-  )
-  const myKudos = useMemo(
-    () => (actingMember ? kudos.filter((k) => k.toMemberId === actingMember.id) : []),
-    [actingMember, kudos],
-  )
 
   if (!actingMember) return null
 
@@ -144,106 +130,6 @@ export default function EmployeeProfile() {
               {saving ? 'Saving…' : 'Save private details'}
             </button>
           </form>
-        </SectionCard>
-      </div>
-
-      <div className="grid gap-5 lg:grid-cols-2">
-        <SectionCard title="Skill Passport" eyebrow="Verified vs self-reported">
-          <form
-            onSubmit={async (e) => {
-              e.preventDefault()
-              if (!skillName.trim()) return
-              setAddingSkill(true)
-              try {
-                await addSelfReportedSkill({
-                  name: skillName.trim(),
-                  category: skillCategory,
-                  notes: skillNotes.trim() || undefined,
-                })
-                setSkillName('')
-                setSkillNotes('')
-              } finally {
-                setAddingSkill(false)
-              }
-            }}
-            className="mb-4 grid gap-2 sm:grid-cols-3"
-          >
-            <input
-              type="text"
-              value={skillName}
-              onChange={(e) => setSkillName(e.target.value)}
-              placeholder="Skill / cert (e.g. First Aid)"
-              className="min-h-[38px] border border-rule bg-paper px-2.5 text-[13px] text-ink"
-            />
-            <input
-              type="text"
-              value={skillNotes}
-              onChange={(e) => setSkillNotes(e.target.value)}
-              placeholder="Expiry or issuer note"
-              className="min-h-[38px] border border-rule bg-paper px-2.5 text-[13px] text-ink"
-            />
-            <div className="flex gap-1.5">
-              <select
-                value={skillCategory}
-                onChange={(e) => setSkillCategory(e.target.value)}
-                className="min-h-[38px] flex-1 border border-rule bg-paper px-2 text-[12px] text-ink"
-              >
-                <option value="Safety">Safety</option>
-                <option value="Operations">Operations</option>
-                <option value="Equipment">Equipment</option>
-              </select>
-              <button
-                type="submit"
-                disabled={addingSkill || !skillName.trim()}
-                className="inline-flex min-h-[38px] items-center gap-1 bg-ink px-3 font-mono text-[10px] uppercase text-paper hover:bg-orange disabled:opacity-50"
-              >
-                <Plus className="size-3" /> Add
-              </button>
-            </div>
-          </form>
-
-          {mySkills.length === 0 ? (
-            <p className="py-4 text-[13px] text-muted">No skills or certifications recorded yet.</p>
-          ) : (
-            <ul className="divide-y divide-rule">
-              {mySkills.map((sk) => (
-                <li key={sk.id} className="flex items-center justify-between gap-2 py-2.5">
-                  <div>
-                    <div className="flex items-center gap-1.5 text-[13px] font-medium text-ink">
-                      <Award className="size-3.5 text-orange" /> {sk.name}
-                    </div>
-                    <div className="font-mono text-[10px] text-muted">
-                      {sk.category}
-                      {sk.notes ? ` · ${sk.notes}` : ''}
-                    </div>
-                  </div>
-                  <Tag tone={sk.status === 'verified' ? 'green' : sk.status === 'expired' ? 'red' : 'amber'}>
-                    {sk.status.replace('_', ' ')}
-                  </Tag>
-                </li>
-              ))}
-            </ul>
-          )}
-        </SectionCard>
-
-        <SectionCard title="Crew Recognition" eyebrow="Kudos received">
-          {myKudos.length === 0 ? (
-            <p className="py-6 text-center text-[13px] text-muted">No kudos received yet.</p>
-          ) : (
-            <ul className="divide-y divide-rule">
-              {myKudos.map((k) => (
-                <li key={k.id} className="py-2.5 space-y-1">
-                  <div className="flex items-center justify-between">
-                    <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-ink">
-                      <HeartHandshake className="size-3.5 text-orange" /> From {k.fromName || 'Teammate'}
-                    </span>
-                    <Tag tone="orange">{k.category}</Tag>
-                  </div>
-                  <p className="text-[13px] text-ink-2">{k.message}</p>
-                </li>
-              ))}
-            </ul>
-          )}
         </SectionCard>
       </div>
     </div>

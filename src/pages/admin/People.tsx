@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Check, Copy, Plus, Shield, UserPlus } from 'lucide-react'
+import { Check, Copy, Link2, Plus, Shield, UserMinus, UserPlus } from 'lucide-react'
 import { toast } from 'sonner'
 import { PageHeader, SectionCard } from '@/components/ui/PageHeader'
 import { Tag } from '@/components/ui/StatusDot'
@@ -24,12 +24,20 @@ export default function AdminPeople() {
     members,
     workspaces,
     departments,
+    invites,
     attendanceSessions,
     enrollEmployeeAccount,
     updateMemberAssignments,
+    createInvite,
+    revokeInvite,
   } = useCrewOS()
 
   const [showEnroll, setShowEnroll] = useState(false)
+  const [showInvite, setShowInvite] = useState(false)
+  const [inviteEmail, setInviteEmail] = useState('')
+  const [inviteRole, setInviteRole] = useState<'employee' | 'manager' | 'admin'>('employee')
+  const [inviteWsId, setInviteWsId] = useState('')
+  const [inviteUrl, setInviteUrl] = useState<string | null>(null)
   const [displayName, setDisplayName] = useState('')
   const [email, setEmail] = useState('')
   const [tempPassword, setTempPassword] = useState(() => generateTempPassword())
@@ -120,15 +128,120 @@ export default function AdminPeople() {
         title="People & Perks"
         meta={`${members.length} total crew & staff`}
         actions={
-          <button
-            type="button"
-            onClick={() => setShowEnroll((v) => !v)}
-            className="inline-flex min-h-[38px] items-center gap-1.5 bg-ink px-3.5 font-mono text-[10px] uppercase tracking-[0.1em] text-paper hover:bg-orange"
-          >
-            <UserPlus className="size-3.5" /> Enroll employee
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => setShowInvite((v) => !v)}
+              className="inline-flex min-h-[38px] items-center gap-1.5 border border-rule-2 bg-white px-3.5 font-mono text-[10px] uppercase tracking-[0.1em] text-ink hover:border-ink"
+            >
+              <Link2 className="size-3.5 text-orange" /> Invite link
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowEnroll((v) => !v)}
+              className="inline-flex min-h-[38px] items-center gap-1.5 bg-ink px-3.5 font-mono text-[10px] uppercase tracking-[0.1em] text-paper hover:bg-orange"
+            >
+              <UserPlus className="size-3.5" /> Enroll employee
+            </button>
+          </div>
         }
       />
+
+      {showInvite && (
+        <SectionCard title="Single-use Invite Link" eyebrow="72h expiry · org-bound">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault()
+              const wsId = inviteWsId || workspaces[0]?.id
+              if (!inviteEmail.trim() || !wsId) return
+              const res = await createInvite({
+                targetRole: inviteRole,
+                targetEmail: inviteEmail.trim(),
+                teamIds: [],
+                workspaceIds: [wsId],
+                primaryManagerId: actingMember?.id ?? members[0]?.id ?? '',
+                expiresHours: 72,
+              })
+              setInviteUrl(res.shareUrl)
+              setInviteEmail('')
+              toast.success('Invite link generated')
+            }}
+            className="grid gap-3 sm:grid-cols-4"
+          >
+            <input
+              type="email"
+              value={inviteEmail}
+              onChange={(e) => setInviteEmail(e.target.value)}
+              placeholder="Staff email"
+              className="min-h-[40px] border border-rule bg-paper px-3 text-[13px] text-ink"
+            />
+            <select
+              value={inviteRole}
+              onChange={(e) => setInviteRole(e.target.value as 'employee' | 'manager' | 'admin')}
+              className="min-h-[40px] border border-rule bg-paper px-3 text-[13px] text-ink"
+            >
+              <option value="employee">Employee</option>
+              <option value="manager">Manager</option>
+              <option value="admin">Admin</option>
+            </select>
+            <select
+              value={inviteWsId || workspaces[0]?.id || ''}
+              onChange={(e) => setInviteWsId(e.target.value)}
+              className="min-h-[40px] border border-rule bg-paper px-3 text-[13px] text-ink"
+            >
+              {workspaces.map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.name}
+                </option>
+              ))}
+            </select>
+            <button
+              type="submit"
+              disabled={!inviteEmail.trim()}
+              className="min-h-[40px] bg-ink px-4 font-mono text-[10px] uppercase tracking-[0.1em] text-paper hover:bg-orange disabled:opacity-50"
+            >
+              Generate link
+            </button>
+          </form>
+
+          {inviteUrl && (
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border border-green/30 bg-green/5 px-3 py-2 font-mono text-[11px] text-ink">
+              <span className="truncate">{inviteUrl}</span>
+              <button
+                type="button"
+                onClick={async () => {
+                  await navigator.clipboard.writeText(inviteUrl)
+                  toast.success('Invite URL copied')
+                }}
+                className="border border-rule-2 bg-white px-2.5 py-1 text-[10px] uppercase hover:border-ink"
+              >
+                Copy link
+              </button>
+            </div>
+          )}
+
+          {invites.filter((i) => i.status === 'pending').length > 0 && (
+            <ul className="mt-3 divide-y divide-rule border-t border-rule">
+              {invites
+                .filter((i) => i.status === 'pending')
+                .map((inv) => (
+                  <li key={inv.id} className="flex items-center justify-between py-2 text-[12px]">
+                    <span>
+                      {inv.targetEmail || 'Open invite'} · <span className="uppercase">{inv.targetRole}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void revokeInvite(inv.id)}
+                      className="font-mono text-[10px] uppercase text-red hover:underline"
+                    >
+                      Revoke
+                    </button>
+                  </li>
+                ))}
+            </ul>
+          )}
+        </SectionCard>
+      )}
 
       {receipt && (
         <div className="border border-green/40 bg-green/5 p-4 space-y-2">
@@ -349,16 +462,39 @@ export default function AdminPeople() {
                       {m.permissions.length} perk{m.permissions.length === 1 ? '' : 's'}
                     </td>
                     <td className="py-2.5 pr-3">
-                      <Tag tone={onShift ? 'green' : 'muted'}>{onShift ? 'On shift' : 'Off shift'}</Tag>
+                      {m.status === 'offboarded' ? (
+                        <Tag tone="red">Offboarded</Tag>
+                      ) : (
+                        <Tag tone={onShift ? 'green' : 'muted'}>{onShift ? 'On shift' : 'Off shift'}</Tag>
+                      )}
                     </td>
                     <td className="py-2.5 text-right">
-                      <button
-                        type="button"
-                        onClick={() => setEditingMember(m)}
-                        className="inline-flex items-center gap-1 border border-rule bg-paper px-2.5 py-1 font-mono text-[10px] uppercase text-ink hover:border-ink"
-                      >
-                        <Shield className="size-3 text-orange" /> Perks
-                      </button>
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setEditingMember(m)}
+                          className="inline-flex items-center gap-1 border border-rule bg-paper px-2.5 py-1 font-mono text-[10px] uppercase text-ink hover:border-ink"
+                        >
+                          <Shield className="size-3 text-orange" /> Perks
+                        </button>
+                        {m.role !== 'owner' && m.id !== actingMember?.id && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const nextStatus = m.status === 'offboarded' ? 'active' : 'offboarded'
+                              await updateMemberAssignments(m.id, { status: nextStatus })
+                              toast.success(
+                                nextStatus === 'offboarded'
+                                  ? `${m.displayName} offboarded`
+                                  : `${m.displayName} reactivated`,
+                              )
+                            }}
+                            className="inline-flex items-center gap-1 border border-rule bg-white px-2 py-1 font-mono text-[10px] uppercase text-muted hover:border-red hover:text-red"
+                          >
+                            <UserMinus className="size-3" /> {m.status === 'offboarded' ? 'Restore' : 'Offboard'}
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 )

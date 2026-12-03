@@ -422,6 +422,8 @@ export interface ChannelMessage {
   moderatedBy?: string;
   reactions?: Record<string, string[]>;
   reportedBy?: string[];
+  replyToId?: string;
+  replyPreview?: string;
   createdAt?: unknown;
 }
 

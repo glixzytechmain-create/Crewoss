@@ -1,5 +1,5 @@
 import {
-  Home, Fingerprint, CalendarDays, Plane, MessageCircle, ListChecks, LayoutGrid, User,
+  Home, Fingerprint, CalendarDays, Plane, MessageCircle, ListChecks, LayoutGrid, User, Award,
   Gauge, Users, ShieldCheck, Clock, KeyRound, Sparkles, BarChart3,
   Building2, MapPin, ScrollText, FileClock,
 } from 'lucide-react'
@@ -17,6 +17,7 @@ export const NAV = {
     { label: 'Leave', to: '/app/leave', icon: Plane },
     { label: 'Tasks', to: '/app/tasks', icon: ListChecks },
     { label: 'Workstation', to: '/app/hub', icon: LayoutGrid },
+    { label: 'Pulse & Skills', to: '/app/culture', icon: Award },
     { label: 'Profile', to: '/app/profile', icon: User },
   ],
   manager: [

@@ -18,6 +18,7 @@ export default function ManagerShifts() {
   const [startTime, setStartTime] = useState('08:00')
   const [endTime, setEndTime] = useState('16:00')
   const [breakMinutes, setBreakMinutes] = useState(30)
+  const [repeatDays, setRepeatDays] = useState(1)
   const [saving, setSaving] = useState(false)
 
   const memberMap = useMemo(() => new Map(members.map((m) => [m.id, m])), [members])
@@ -44,47 +45,58 @@ export default function ManagerShifts() {
     const empId = assignedMemberId || members[0]?.id
     if (!wsId || !empId || !title.trim()) return
 
-    const leaveConflict = leaveRequests.find(
-      (l) => l.employeeId === empId && l.status === 'approved' && l.startDate <= date && l.endDate >= date,
-    )
-    if (leaveConflict) {
-      toast.error(`${memberMap.get(empId)?.displayName ?? 'Employee'} has approved leave on ${date}.`)
-      return
-    }
+    const targetDates = Array.from({ length: Math.max(1, repeatDays) }, (_, idx) => {
+      const d = new Date(`${date}T00:00:00Z`)
+      d.setUTCDate(d.getUTCDate() + idx)
+      return d.toISOString().slice(0, 10)
+    })
 
-    const overlapConflict = shifts.find(
-      (s) =>
-        s.assignedMemberId === empId &&
-        s.date === date &&
-        s.status !== 'cancelled' &&
-        s.startTime < endTime &&
-        s.endTime > startTime,
-    )
-    if (overlapConflict) {
-      toast.error(
-        `Overlapping shift on ${date} (${overlapConflict.startTime}–${overlapConflict.endTime}).`,
+    for (const dStr of targetDates) {
+      const leaveConflict = leaveRequests.find(
+        (l) => l.employeeId === empId && l.status === 'approved' && l.startDate <= dStr && l.endDate >= dStr,
       )
-      return
+      if (leaveConflict) {
+        toast.error(`${memberMap.get(empId)?.displayName ?? 'Employee'} has approved leave on ${dStr}.`)
+        return
+      }
+      const overlapConflict = shifts.find(
+        (s) =>
+          s.assignedMemberId === empId &&
+          s.date === dStr &&
+          s.status !== 'cancelled' &&
+          s.startTime < endTime &&
+          s.endTime > startTime,
+      )
+      if (overlapConflict) {
+        toast.error(
+          `Overlapping shift on ${dStr} (${overlapConflict.startTime}–${overlapConflict.endTime}).`,
+        )
+        return
+      }
     }
 
     setSaving(true)
     try {
-      const res = await createShift({
-        title: title.trim(),
-        workspaceId: wsId,
-        teamId: teams[0]?.id ?? 'general',
-        assignedMemberId: empId,
-        date,
-        startTime,
-        endTime,
-        breakMinutes,
-        status: 'published',
-      })
-      if (res.ok) {
-        toast.success('Shift published')
+      let createdCount = 0
+      for (const dStr of targetDates) {
+        const res = await createShift({
+          title: title.trim(),
+          workspaceId: wsId,
+          teamId: teams[0]?.id ?? 'general',
+          assignedMemberId: empId,
+          date: dStr,
+          startTime,
+          endTime,
+          breakMinutes,
+          status: 'published',
+        })
+        if (res.ok) createdCount += 1
+      }
+      if (createdCount > 0) {
+        toast.success(`Published ${createdCount} shift${createdCount === 1 ? '' : 's'}`)
         setShowCreate(false)
       } else {
-        toast.error(res.error || 'Could not create shift')
+        toast.error('Could not create shift')
       }
     } finally {
       setSaving(false)
@@ -167,6 +179,17 @@ export default function ManagerShifts() {
               placeholder="Break mins"
               className="min-h-[40px] border border-rule bg-paper px-3 text-[13px] text-ink"
             />
+            <select
+              aria-label="Repeat days"
+              value={repeatDays}
+              onChange={(e) => setRepeatDays(Number(e.target.value) || 1)}
+              className="min-h-[40px] border border-rule bg-paper px-3 text-[13px] text-ink"
+            >
+              <option value={1}>Single day</option>
+              <option value={3}>Repeat 3 days</option>
+              <option value={5}>Repeat 5 days</option>
+              <option value={7}>Repeat 7 days</option>
+            </select>
             <button
               type="submit"
               disabled={saving}

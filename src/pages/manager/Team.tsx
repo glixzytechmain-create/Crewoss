@@ -27,6 +27,7 @@ export default function Team() {
   const { members, workspaces, shifts, attendanceSessions, leaveRequests, pulseEntries, skills, kudos, verifySkill } =
     useCrewOS()
   const [siteFilter, setSiteFilter] = useState<string>('all')
+  const [tab, setTab] = useState<'directory' | 'culture'>('directory')
 
   const memberMap = useMemo(() => new Map(members.map((m) => [m.id, m])), [members])
   const pendingSkills = useMemo(() => skills.filter((s) => s.status === 'self_reported'), [skills])
@@ -85,30 +86,56 @@ export default function Team() {
         title="Directory"
         meta={`${members.length} crew · ${workspaces.length} site${workspaces.length === 1 ? '' : 's'}`}
         actions={
-          <div className="flex flex-wrap border border-rule">
-            <button
-              type="button"
-              onClick={() => setSiteFilter('all')}
-              className={cn(
-                'px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.08em] transition-colors',
-                siteFilter === 'all' ? 'bg-ink text-paper' : 'text-muted hover:text-ink',
-              )}
-            >
-              All
-            </button>
-            {workspaces.map((w) => (
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex border border-rule bg-paper">
               <button
-                key={w.id}
                 type="button"
-                onClick={() => setSiteFilter(w.id)}
+                onClick={() => setTab('directory')}
                 className={cn(
-                  'px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.08em] transition-colors',
-                  siteFilter === w.id ? 'bg-ink text-paper' : 'text-muted hover:text-ink',
+                  'px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.08em]',
+                  tab === 'directory' ? 'bg-ink text-paper' : 'text-muted hover:text-ink',
                 )}
               >
-                {w.code}
+                Directory
               </button>
-            ))}
+              <button
+                type="button"
+                onClick={() => setTab('culture')}
+                className={cn(
+                  'px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.08em]',
+                  tab === 'culture' ? 'bg-ink text-paper' : 'text-muted hover:text-ink',
+                )}
+              >
+                Pulse &amp; Skills
+              </button>
+            </div>
+            {tab === 'directory' && (
+              <div className="flex flex-wrap border border-rule">
+                <button
+                  type="button"
+                  onClick={() => setSiteFilter('all')}
+                  className={cn(
+                    'px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.08em] transition-colors',
+                    siteFilter === 'all' ? 'bg-ink text-paper' : 'text-muted hover:text-ink',
+                  )}
+                >
+                  All
+                </button>
+                {workspaces.map((w) => (
+                  <button
+                    key={w.id}
+                    type="button"
+                    onClick={() => setSiteFilter(w.id)}
+                    className={cn(
+                      'px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.08em] transition-colors',
+                      siteFilter === w.id ? 'bg-ink text-paper' : 'text-muted hover:text-ink',
+                    )}
+                  >
+                    {w.code}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         }
       />
@@ -120,10 +147,11 @@ export default function Team() {
         <Stat label="On leave" value={String(onLeaveCount)} />
       </div>
 
-      <SectionCard
-        title={`Crew · ${siteFilter === 'all' ? 'All sites' : workspaceMap.get(siteFilter)?.name ?? 'Site'}`}
-        bodyClassName="overflow-x-auto"
-      >
+      {tab === 'directory' ? (
+        <SectionCard
+          title={`Crew · ${siteFilter === 'all' ? 'All sites' : workspaceMap.get(siteFilter)?.name ?? 'Site'}`}
+          bodyClassName="overflow-x-auto"
+        >
         <table className="w-full min-w-[620px] text-left">
           <thead>
             <tr className="border-b border-rule bg-paper-2">
@@ -190,7 +218,7 @@ export default function Team() {
           </tbody>
         </table>
       </SectionCard>
-
+      ) : (
       <div className="grid gap-5 lg:grid-cols-3">
         <SectionCard title="CrewPulse Trends" eyebrow="Min cohort 5">
           {!pulseCohortMet ? (
@@ -259,6 +287,7 @@ export default function Team() {
           )}
         </SectionCard>
       </div>
+      )}
     </div>
   )
 }

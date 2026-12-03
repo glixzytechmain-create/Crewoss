@@ -10,7 +10,7 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore'
-import { Flag, Hash, ListPlus, Lock, MessageSquarePlus, Pin, Plus, Send, Settings2, Trash2 } from 'lucide-react'
+import { Flag, Hash, ListPlus, Lock, MessageSquarePlus, Pin, Plus, Reply, Send, Settings2, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { PageHeader } from '@/components/ui/PageHeader'
 import { StatusDot, Tag } from '@/components/ui/StatusDot'
@@ -137,6 +137,7 @@ export default function EmployeeChat() {
     assigneeMemberId: string
   } | null>(null)
   const [draftingTask, setDraftingTask] = useState(false)
+  const [replyTarget, setReplyTarget] = useState<ChannelMessage | null>(null)
   const bottomRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -241,9 +242,16 @@ export default function EmployeeChat() {
         body: draft.trim(),
         pinned: false,
         deleted: false,
+        ...(replyTarget
+          ? {
+              replyToId: replyTarget.id,
+              replyPreview: `${replyTarget.authorName}: ${replyTarget.body.slice(0, 80)}`,
+            }
+          : {}),
         createdAt: serverTimestamp(),
       })
       setDraft('')
+      setReplyTarget(null)
     } finally {
       setSending(false)
     }
@@ -596,6 +604,11 @@ export default function EmployeeChat() {
                             <Tag tone="red">Reported ({m.reportedBy.length})</Tag>
                           )}
                         </div>
+                        {m.replyPreview && (
+                          <div className="mt-1 border-l-2 border-orange/50 bg-paper-2 px-2 py-1 text-[11px] text-muted">
+                            {m.replyPreview}
+                          </div>
+                        )}
                         <p className="mt-0.5 text-[13px] leading-relaxed text-ink-2">{m.body}</p>
                         <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                           {(['👍', '✅', '👀'] as const).map((emoji) => {
@@ -624,6 +637,16 @@ export default function EmployeeChat() {
                       </div>
 
                       <div className="flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+                        {canPostActive && (
+                          <button
+                            type="button"
+                            title="Reply"
+                            onClick={() => setReplyTarget(m)}
+                            className="p-1 text-muted hover:text-ink"
+                          >
+                            <Reply className="size-3.5" />
+                          </button>
+                        )}
                         <button
                           type="button"
                           title="Report message"
@@ -713,6 +736,21 @@ export default function EmployeeChat() {
                     </button>
                   </div>
                 </form>
+              )}
+
+              {replyTarget && (
+                <div className="flex items-center justify-between border-t border-rule bg-paper-2 px-3 py-1.5 text-[11px] text-ink-2">
+                  <span className="truncate">
+                    Replying to <strong>{replyTarget.authorName}</strong>: {replyTarget.body}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setReplyTarget(null)}
+                    className="ml-2 font-mono text-[10px] uppercase text-muted hover:text-ink"
+                  >
+                    Cancel
+                  </button>
+                </div>
               )}
 
               {canPostActive ? (
