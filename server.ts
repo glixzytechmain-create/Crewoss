@@ -225,7 +225,7 @@ function createRateLimiter(windowMs: number, maxRequests: number) {
   };
 }
 
-export async function startServer() {
+export function createApiApp() {
   const app = express();
   app.use(express.json({ limit: '512kb' }));
 
@@ -995,6 +995,12 @@ export async function startServer() {
       });
     }
   });
+
+  return app;
+}
+
+export async function startServer() {
+  const app = createApiApp();
 
   // Frontend Vite Dev Middleware or Production Static Bundle
   const isProd = process.env.NODE_ENV === 'production';
