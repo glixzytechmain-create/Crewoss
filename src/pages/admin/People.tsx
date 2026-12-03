@@ -409,8 +409,8 @@ export default function AdminPeople() {
 
       {editingMember && (
         <SectionCard
-          title={`Delegated Perks · ${editingMember.displayName}`}
-          eyebrow="Role & Chat Moderator settings"
+          title={`Manage Member · ${editingMember.displayName}`}
+          eyebrow="Multi-branch, multi-department, attendance window & perks"
           action={
             <button
               type="button"
@@ -421,43 +421,242 @@ export default function AdminPeople() {
             </button>
           }
         >
-          <div className="space-y-4">
-            <div className="flex flex-wrap gap-3">
-              {(['employee', 'manager', 'admin'] as OrgRole[]).map((r) => (
-                <button
-                  key={r}
-                  type="button"
-                  onClick={async () => {
-                    await updateMemberAssignments(editingMember.id, { role: r })
-                    setEditingMember({ ...editingMember, role: r })
-                  }}
-                  className={cn(
-                    'border px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.08em]',
-                    editingMember.role === r ? 'border-ink bg-ink text-paper' : 'border-rule bg-paper text-muted',
-                  )}
+          <div className="space-y-5">
+            {/* Title, WhatsApp & Primary Supervisor */}
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div>
+                <label className="mono-label mb-1 block" htmlFor="edit-mem-title">
+                  Job title
+                </label>
+                <input
+                  id="edit-mem-title"
+                  type="text"
+                  value={editingMember.title}
+                  onChange={(e) => setEditingMember({ ...editingMember, title: e.target.value })}
+                  className="min-h-[38px] w-full border border-rule bg-paper px-3 text-[13px] text-ink"
+                />
+              </div>
+              <div>
+                <label className="mono-label mb-1 block" htmlFor="edit-mem-phone">
+                  WhatsApp phone
+                </label>
+                <input
+                  id="edit-mem-phone"
+                  type="text"
+                  value={editingMember.whatsappPhone ?? ''}
+                  onChange={(e) => setEditingMember({ ...editingMember, whatsappPhone: e.target.value })}
+                  placeholder="+1..."
+                  className="min-h-[38px] w-full border border-rule bg-paper px-3 text-[13px] text-ink"
+                />
+              </div>
+              <div>
+                <label className="mono-label mb-1 block" htmlFor="edit-mem-mgr">
+                  Primary supervisor
+                </label>
+                <select
+                  id="edit-mem-mgr"
+                  value={editingMember.primaryManagerId ?? ''}
+                  onChange={(e) => setEditingMember({ ...editingMember, primaryManagerId: e.target.value })}
+                  className="min-h-[38px] w-full border border-rule bg-paper px-3 text-[12px] text-ink"
                 >
-                  {r}
-                </button>
-              ))}
+                  <option value="">None / Auto</option>
+                  {members
+                    .filter((m) => m.id !== editingMember.id && (m.role === 'owner' || m.role === 'admin' || m.role === 'manager'))
+                    .map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.displayName} ({m.role})
+                      </option>
+                    ))}
+                </select>
+              </div>
             </div>
-            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-              {MEMBER_PERMISSION_CATALOG.map((p) => {
-                const active = editingMember.permissions.includes(p.key)
-                return (
+
+            {/* Role */}
+            <div>
+              <div className="mono-label mb-1.5">Role</div>
+              <div className="flex flex-wrap gap-2">
+                {(['employee', 'manager', 'admin'] as OrgRole[]).map((r) => (
                   <button
-                    key={p.key}
+                    key={r}
                     type="button"
-                    onClick={() => void handleToggleMemberPerk(editingMember, p.key)}
+                    onClick={async () => {
+                      await updateMemberAssignments(editingMember.id, { role: r })
+                      setEditingMember({ ...editingMember, role: r })
+                    }}
                     className={cn(
-                      'flex items-center justify-between border px-3 py-2 text-left text-[12px]',
-                      active ? 'border-green bg-green/5 text-ink' : 'border-rule bg-paper text-muted',
+                      'border px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.08em]',
+                      editingMember.role === r ? 'border-ink bg-ink text-paper' : 'border-rule bg-paper text-muted',
                     )}
                   >
-                    <span>{p.label}</span>
-                    {active && <Check className="size-3.5 text-green" />}
+                    {r}
                   </button>
-                )
-              })}
+                ))}
+              </div>
+            </div>
+
+            {/* Multi-Workspace & Multi-Branch Assignment */}
+            <div>
+              <div className="mono-label mb-1.5">
+                Assigned Workspaces &amp; Branches ({editingMember.workspaceIds.length} selected)
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {workspaces.map((ws) => {
+                  const selected = editingMember.workspaceIds.includes(ws.id)
+                  const parent = ws.parentWorkspaceId ? workspaceMap.get(ws.parentWorkspaceId) : undefined
+                  return (
+                    <button
+                      key={ws.id}
+                      type="button"
+                      onClick={() => {
+                        const next = selected
+                          ? editingMember.workspaceIds.filter((id) => id !== ws.id)
+                          : [...editingMember.workspaceIds, ws.id]
+                        setEditingMember({ ...editingMember, workspaceIds: next })
+                      }}
+                      className={cn(
+                        'border px-3 py-1.5 font-mono text-[11px]',
+                        selected ? 'border-ink bg-ink text-paper' : 'border-rule bg-paper text-ink-2',
+                      )}
+                    >
+                      {ws.name}
+                      {parent ? ` (Branch of ${parent.code})` : ''}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+
+            {/* Multi-Department Assignment (Branch-linked) */}
+            <div>
+              <div className="mono-label mb-1.5">
+                Assigned Branch Departments ({editingMember.departmentIds.length} selected)
+              </div>
+              {departments.length === 0 ? (
+                <p className="text-[12px] text-muted">No departments created yet (create them under Admin → Organization).</p>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  {departments
+                    .filter(
+                      (d) =>
+                        editingMember.workspaceIds.length === 0 || editingMember.workspaceIds.includes(d.workspaceId),
+                    )
+                    .map((d) => {
+                      const selected = editingMember.departmentIds.includes(d.id)
+                      const ws = workspaceMap.get(d.workspaceId)
+                      return (
+                        <button
+                          key={d.id}
+                          type="button"
+                          onClick={() => {
+                            const next = selected
+                              ? editingMember.departmentIds.filter((id) => id !== d.id)
+                              : [...editingMember.departmentIds, d.id]
+                            setEditingMember({ ...editingMember, departmentIds: next })
+                          }}
+                          className={cn(
+                            'border px-3 py-1.5 font-mono text-[11px]',
+                            selected ? 'border-orange bg-orange text-paper' : 'border-rule bg-paper text-ink-2',
+                          )}
+                        >
+                          {d.name} {ws ? `· ${ws.code}` : ''}
+                        </button>
+                      )
+                    })}
+                </div>
+              )}
+            </div>
+
+            {/* Attendance Window + Chat Moderation */}
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div>
+                <label className="mono-label mb-1 block" htmlFor="edit-win-start">
+                  Attendance eligible from
+                </label>
+                <input
+                  id="edit-win-start"
+                  type="time"
+                  value={editingMember.attendanceWindowStart ?? ''}
+                  onChange={(e) => setEditingMember({ ...editingMember, attendanceWindowStart: e.target.value })}
+                  className="min-h-[38px] w-full border border-rule bg-paper px-3 text-[13px] text-ink"
+                />
+              </div>
+              <div>
+                <label className="mono-label mb-1 block" htmlFor="edit-win-end">
+                  Attendance eligible until
+                </label>
+                <input
+                  id="edit-win-end"
+                  type="time"
+                  value={editingMember.attendanceWindowEnd ?? ''}
+                  onChange={(e) => setEditingMember({ ...editingMember, attendanceWindowEnd: e.target.value })}
+                  className="min-h-[38px] w-full border border-rule bg-paper px-3 text-[13px] text-ink"
+                />
+              </div>
+              <div>
+                <label className="mono-label mb-1 block" htmlFor="edit-chat-mod">
+                  Chat moderation scope
+                </label>
+                <select
+                  id="edit-chat-mod"
+                  value={editingMember.chatModerationScope ?? ''}
+                  onChange={(e) =>
+                    setEditingMember({
+                      ...editingMember,
+                      chatModerationScope: (e.target.value || undefined) as ChatModerationScope | undefined,
+                    })
+                  }
+                  className="min-h-[38px] w-full border border-rule bg-paper px-3 text-[12px] text-ink"
+                >
+                  <option value="">None</option>
+                  <option value="department_hierarchy">Own Departments</option>
+                  <option value="entire_workspace">Entire Workspace</option>
+                  <option value="custom_departments">Custom Departments</option>
+                </select>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={async () => {
+                await updateMemberAssignments(editingMember.id, {
+                  title: editingMember.title,
+                  whatsappPhone: editingMember.whatsappPhone ?? '',
+                  primaryManagerId: editingMember.primaryManagerId ?? '',
+                  workspaceIds: editingMember.workspaceIds,
+                  departmentIds: editingMember.departmentIds,
+                  attendanceWindowStart: editingMember.attendanceWindowStart ?? '',
+                  attendanceWindowEnd: editingMember.attendanceWindowEnd ?? '',
+                  ...(editingMember.chatModerationScope ? { chatModerationScope: editingMember.chatModerationScope } : {}),
+                })
+                toast.success(`Updated ${editingMember.displayName}'s profile & assignments`)
+              }}
+              className="min-h-[40px] bg-ink px-5 font-mono text-[10px] uppercase tracking-[0.08em] text-paper hover:bg-orange"
+            >
+              Save Profile &amp; Branch Assignments
+            </button>
+
+            {/* Delegated Perks */}
+            <div className="border-t border-rule pt-4">
+              <div className="mono-label mb-2">Delegated Perks</div>
+              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                {MEMBER_PERMISSION_CATALOG.map((p) => {
+                  const active = editingMember.permissions.includes(p.key)
+                  return (
+                    <button
+                      key={p.key}
+                      type="button"
+                      onClick={() => void handleToggleMemberPerk(editingMember, p.key)}
+                      className={cn(
+                        'flex items-center justify-between border px-3 py-2 text-left text-[12px]',
+                        active ? 'border-green bg-green/5 text-ink' : 'border-rule bg-paper text-muted',
+                      )}
+                    >
+                      <span>{p.label}</span>
+                      {active && <Check className="size-3.5 text-green" />}
+                    </button>
+                  )
+                })}
+              </div>
             </div>
           </div>
         </SectionCard>

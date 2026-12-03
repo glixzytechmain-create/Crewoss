@@ -147,8 +147,13 @@ export default function AdminWorkspaces() {
           const onSite = activeByWorkspace.get(ws.id) ?? 0
           const assignedCount = members.filter((m) => m.workspaceIds.includes(ws.id)).length
           const primaryZone = ws.geofences?.[0]
+          const parent = ws.parentWorkspaceId ? workspaces.find((p) => p.id === ws.parentWorkspaceId) : undefined
           return (
-            <SectionCard key={ws.id} title={ws.name} eyebrow={`${ws.code} · ${ws.workspaceCode8}`}>
+            <SectionCard
+              key={ws.id}
+              title={ws.name}
+              eyebrow={`${ws.code} · ${ws.workspaceCode8}${parent ? ` · Branch of ${parent.code}` : ''}`}
+            >
               <div className="space-y-2 text-[13px]">
                 <p className="text-muted">{ws.address || 'No address set'}</p>
                 <div className="flex items-center justify-between border-t border-rule pt-2">
