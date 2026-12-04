@@ -71,6 +71,24 @@ import type {
   WorkstationResource,
 } from '../types/crewos';
 
+function stripUndefined<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map((item) => stripUndefined(item)) as unknown as T;
+  }
+  if (
+    value !== null &&
+    typeof value === 'object' &&
+    Object.getPrototypeOf(value) === Object.prototype
+  ) {
+    const cleaned: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+      if (entry !== undefined) cleaned[key] = stripUndefined(entry);
+    }
+    return cleaned as T;
+  }
+  return value;
+}
+
 export type SurfaceMode = 'employee' | 'manager' | 'admin';
 
 export interface ToastNotice {
@@ -2874,11 +2892,11 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
       if (!activeOrgId) return;
       const path = `orgs/${activeOrgId}/managerKeyRequests/${req.id}`;
       try {
-        await setDoc(doc(db, path), {
+        await setDoc(doc(db, path), stripUndefined({
           ...req,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
-        });
+        }));
       } catch (err) {
         handleFirestoreError(err, OperationType.CREATE, path);
       }
@@ -2894,10 +2912,10 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
       if (!activeOrgId) return;
       const path = `orgs/${activeOrgId}/managerKeyRequests/${challengeId}`;
       try {
-        await updateDoc(doc(db, path), {
+        await updateDoc(doc(db, path), stripUndefined({
           ...patch,
           updatedAt: serverTimestamp(),
-        });
+        }));
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, path);
       }
@@ -2910,11 +2928,11 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
       if (!activeOrgId) return;
       const path = `orgs/${activeOrgId}/attendanceSessions/${session.id}`;
       try {
-        await setDoc(doc(db, path), {
+        await setDoc(doc(db, path), stripUndefined({
           ...session,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
-        });
+        }));
         confetti({
           particleCount: 40,
           spread: 55,
