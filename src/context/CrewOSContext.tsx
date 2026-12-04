@@ -371,6 +371,24 @@ interface CrewOSContextValue {
   }) => Promise<{ ok: boolean; workspaceCode8?: string }>;
   ensureWorkspaceCode8: (workspaceId: string) => Promise<string | null>;
   updateWorkspaceGeofences: (workspaceId: string, geofences: GeofenceZone[]) => Promise<void>;
+  updateWorkspace: (
+    workspaceId: string,
+    patch: Partial<
+      Pick<
+        Workspace,
+        | 'name'
+        | 'code'
+        | 'address'
+        | 'timezone'
+        | 'operatingHours'
+        | 'emergencyInfo'
+        | 'siteInstructions'
+        | 'operationalStatus'
+        | 'status'
+        | 'geofences'
+      >
+    >,
+  ) => Promise<boolean>;
 
   // Attendance Events & Sessions
   recordAttendanceEvent: (params: {
@@ -2850,6 +2868,65 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
     [activeOrgId, writeAuditLog, pushToast]
   );
 
+  const updateWorkspace = useCallback(
+    async (
+      workspaceId: string,
+      patch: Partial<
+        Pick<
+          Workspace,
+          | 'name'
+          | 'code'
+          | 'address'
+          | 'timezone'
+          | 'operatingHours'
+          | 'emergencyInfo'
+          | 'siteInstructions'
+          | 'operationalStatus'
+          | 'status'
+          | 'geofences'
+        >
+      >,
+    ): Promise<boolean> => {
+      if (!activeOrgId || !isAdmin) {
+        pushToast('error', 'Only an Admin or Owner can edit workspace settings.');
+        return false;
+      }
+      const existing = workspaces.find((w) => w.id === workspaceId);
+      if (!existing) return false;
+      const cleanPatch = Object.fromEntries(
+        Object.entries(patch).filter(([, v]) => v !== undefined),
+      ) as typeof patch;
+      const path = `orgs/${activeOrgId}/workspaces/${workspaceId}`;
+      try {
+        await updateDoc(doc(db, path), {
+          ...cleanPatch,
+          updatedAt: serverTimestamp(),
+        });
+        if (existing.workspaceCode8 && (cleanPatch.name || cleanPatch.status)) {
+          await updateDoc(doc(db, `workspaceCodes/${existing.workspaceCode8}`), {
+            ...(cleanPatch.name ? { workspaceName: cleanPatch.name } : {}),
+            ...(cleanPatch.status ? { status: cleanPatch.status } : {}),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        await writeAuditLog({
+          action: 'workspace.updated',
+          targetType: 'workspace',
+          targetId: workspaceId,
+          summary: `Updated workspace ${cleanPatch.name ?? existing.name} (${Object.keys(cleanPatch).join(', ')}).`,
+          severity: 'info',
+        });
+        pushToast('success', `Saved changes for ${cleanPatch.name ?? existing.name}.`);
+        return true;
+      } catch (err) {
+        pushToast('error', err instanceof Error ? err.message : 'Failed to update workspace.');
+        handleFirestoreError(err, OperationType.UPDATE, path);
+        return false;
+      }
+    },
+    [activeOrgId, isAdmin, workspaces, writeAuditLog, pushToast]
+  );
+
   // Attendance
   const recordAttendanceEvent = useCallback(
     async (params: {
@@ -4992,6 +5069,7 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
     createWorkspace,
     ensureWorkspaceCode8,
     updateWorkspaceGeofences,
+    updateWorkspace,
     recordAttendanceEvent,
     persistManagerKeyRequest,
     updateManagerKeyRequest,
