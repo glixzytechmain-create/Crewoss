@@ -966,7 +966,7 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
         },
         (err) => {
           if (!auth.currentUser) return;
-          console.error(`Membership verification error on orgs/${activeOrgId}/userLinks/${user.uid}:`, err);
+          console.error('Membership verification error on userLink:', activeOrgId, user.uid, err);
           setVerifiedOrgId('');
           setLoadingOrg(false);
         }
@@ -1054,7 +1054,7 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
               setter([]);
               return;
             }
-            console.error(`Listener error on ${fullPath}:`, err);
+            console.error('Listener error on path:', fullPath, err);
             setOrgError(err.message || `Permission error reading ${subPath}`);
           }
         )

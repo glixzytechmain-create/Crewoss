@@ -227,11 +227,43 @@ function createRateLimiter(windowMs: number, maxRequests: number) {
 
 export function createApiApp() {
   const app = express();
+  app.set('trust proxy', 1);
+  app.disable('x-powered-by');
+
+  // Security headers across all API and static responses
+  app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'geolocation=(self), camera=(), microphone=(), usb=()');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+    if (req.path.startsWith('/api/')) {
+      res.setHeader('Cache-Control', 'no-store');
+    }
+    next();
+  });
+
+  // Strict Origin allowlist for state-changing API requests (CSRF defense-in-depth)
+  const allowedOriginPattern =
+    /^https:\/\/(gen-lang-client-0110886228\.(web\.app|firebaseapp\.com)|localhost)(:\d+)?$|^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$|^capacitor:\/\/localhost$/;
+  app.use('/api', (req, res, next) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS') {
+      const origin = req.headers.origin;
+      if (origin && !allowedOriginPattern.test(origin)) {
+        res.status(403).json({ error: 'Forbidden origin.' });
+        return;
+      }
+    }
+    next();
+  });
+
   app.use(express.json({ limit: '512kb' }));
 
+  const globalApiLimiter = createRateLimiter(60_000, 120);
   const pinLimiter = createRateLimiter(60_000, 20);
   const inviteLimiter = createRateLimiter(60_000, 15);
   const aiLimiter = createRateLimiter(60_000, 25);
+  app.use('/api', globalApiLimiter);
   app.use('/api/managerkey', requireFirebaseAuth, pinLimiter);
   app.use('/api/invites', requireFirebaseAuth, inviteLimiter);
   app.use('/api/ai', requireFirebaseAuth, aiLimiter);
