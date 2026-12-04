@@ -3,7 +3,6 @@ import express, { type Request, type Response, type NextFunction } from 'express
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createServer as createViteServer } from 'vite';
 import { decodeProtectedHeader, importX509, jwtVerify } from 'jose';
 import { GoogleGenAI, Type } from '@google/genai';
 import { sharedManagerKeyVault } from './src/server/managerKeyVault.ts';
@@ -1052,6 +1051,7 @@ export async function startServer() {
   // Frontend Vite Dev Middleware or Production Static Bundle
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
@@ -1059,10 +1059,12 @@ export async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(distDir, 'index.html'));
-    });
+    if (fs.existsSync(distDir)) {
+      app.use(express.static(distDir));
+      app.get('*', (_req, res) => {
+        res.sendFile(path.join(distDir, 'index.html'));
+      });
+    }
   }
 
   const PORT = Number(process.env.PORT) || 3000;
