@@ -308,6 +308,20 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidShiftTemplate(data, orgId, templateId) {
+      return data.keys().hasAll(['id', 'orgId', 'name', 'startTime', 'endTime', 'breakMinutes', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'orgId', 'name', 'roleLabel', 'startTime', 'endTime', 'breakMinutes', 'createdAt', 'updatedAt'])
+        && data.id == templateId
+        && data.orgId == orgId
+        && isValidString(data.name, 1, 80)
+        && (!('roleLabel' in data) || isValidString(data.roleLabel, 0, 100))
+        && isValidString(data.startTime, 4, 10)
+        && isValidString(data.endTime, 4, 10)
+        && data.breakMinutes is int && data.breakMinutes >= 0 && data.breakMinutes <= 180
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidDepartment(data, orgId, departmentId) {
       return data.keys().hasAll(['id', 'orgId', 'workspaceId', 'name', 'accentColor', 'createdBy', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['id', 'orgId', 'workspaceId', 'name', 'description', 'accentColor', 'leadMemberId', 'parentDepartmentId', 'status', 'createdBy', 'createdAt', 'updatedAt'])
@@ -838,7 +852,7 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly(['memberId', 'role', 'status', 'workspaceIds', 'departmentIds', 'permissions', 'updatedAt'])
           && (
-            (isOrgAdmin(orgId) && existing().role != 'owner') ||
+            (isOrgAdmin(orgId) && (existing().role != 'owner' || (incoming().role == 'owner' && incoming().status == 'active'))) ||
             (
               !isTargetAdminData(existing())
               && !isTargetAdminData(incoming())
@@ -887,7 +901,7 @@ service cloud.firestore {
               !isTargetAdminData(existing())
               && !isTargetAdminData(incoming())
               && (
-                (hasPerk(orgId, 'manage_roles_and_perks') && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'title', 'role', 'status', 'teamIds', 'departmentIds', 'workspaceIds', 'managerIds', 'primaryManagerId', 'permissions', 'chatModerationScope', 'chatModerationDepartmentIds', 'whatsappPhone', 'updatedAt'])) ||
+                (hasPerk(orgId, 'manage_roles_and_perks') && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'title', 'role', 'status', 'teamIds', 'departmentIds', 'workspaceIds', 'managerIds', 'primaryManagerId', 'permissions', 'perkScope', 'samePerksForAllBranches', 'branchPermissions', 'chatModerationScope', 'chatModerationDepartmentIds', 'whatsappPhone', 'attendanceWindowStart', 'attendanceWindowEnd', 'workMode', 'hybridModeType', 'hybridRemoteDays', 'hybridRemoteDaysPerWeek', 'compulsoryPeriodStart', 'compulsoryPeriodEnd', 'halfDayCutoff', 'updatedAt'])) ||
                 (hasPerk(orgId, 'remove_employees') && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
                 (hasPerk(orgId, 'manage_departments') && incoming().diff(existing()).affectedKeys().hasOnly(['departmentIds', 'updatedAt'])) ||
                 (hasPerk(orgId, 'manage_shifts') && memberId != getMemberId(orgId) && incoming().diff(existing()).affectedKeys().hasOnly(['workspaceIds', 'departmentIds', 'attendanceWindowStart', 'attendanceWindowEnd', 'workMode', 'hybridModeType', 'hybridRemoteDays', 'hybridRemoteDaysPerWeek', 'compulsoryPeriodStart', 'compulsoryPeriodEnd', 'halfDayCutoff', 'updatedAt']))
@@ -905,6 +919,14 @@ service cloud.firestore {
         allow list: if hasActiveOrgAccess(orgId) && resource.data.orgId == orgId;
         allow create, update: if isValidId(orgId) && isValidId(templateId) && isOrgAdmin(orgId) && isValidRoleTemplate(incoming(), orgId, templateId);
         allow delete: if isValidId(orgId) && isValidId(templateId) && isOrgAdmin(orgId);
+      }
+
+      // Shift Templates (Admin or Delegated manage_shifts)
+      match /shiftTemplates/{templateId} {
+        allow get: if isValidId(orgId) && isValidId(templateId) && hasActiveOrgAccess(orgId);
+        allow list: if hasActiveOrgAccess(orgId) && resource.data.orgId == orgId;
+        allow create, update: if isValidId(orgId) && isValidId(templateId) && (isOrgAdmin(orgId) || hasPerk(orgId, 'manage_shifts')) && isValidShiftTemplate(incoming(), orgId, templateId);
+        allow delete: if isValidId(orgId) && isValidId(templateId) && (isOrgAdmin(orgId) || hasPerk(orgId, 'manage_shifts'));
       }
 
       // Dynamic Departments (Admin or Delegated manage_departments — full CRUD including delete)

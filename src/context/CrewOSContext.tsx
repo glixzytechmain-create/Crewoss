@@ -58,6 +58,7 @@ import type {
   ProvisionedEmployeeReceipt,
   PulseEntry,
   RoleTemplate,
+  ShiftTemplate,
   Shift,
   ShiftHandover,
   ShiftSwapOffer,
@@ -168,6 +169,7 @@ interface CrewOSContextValue {
   events: WorkforceEvent[];
   broadcasts: BroadcastAlert[];
   roleTemplates: RoleTemplate[];
+  shiftTemplates: ShiftTemplate[];
   tasks: Task[];
   channels: Channel[];
   resources: WorkstationResource[];
@@ -321,7 +323,7 @@ interface CrewOSContextValue {
         | 'attendanceWindowEnd'
       >
     >
-  ) => Promise<void>;
+  ) => Promise<boolean>;
   createInvite: (params: {
     targetRole: Exclude<OrgRole, 'owner'>;
     targetEmail: string;
@@ -558,6 +560,15 @@ interface CrewOSContextValue {
     permissions: MemberPermission[];
   }) => Promise<void>;
   deleteRoleTemplate: (templateId: string) => Promise<void>;
+  saveShiftTemplate: (params: {
+    id?: string;
+    name: string;
+    startTime: string;
+    endTime: string;
+    breakMinutes: number;
+    roleLabel?: string;
+  }) => Promise<void>;
+  deleteShiftTemplate: (templateId: string) => Promise<void>;
 
   // Tasks
   createTask: (params: {
@@ -753,6 +764,7 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
   const [events, setEvents] = useState<WorkforceEvent[]>([]);
   const [broadcasts, setBroadcasts] = useState<BroadcastAlert[]>([]);
   const [roleTemplates, setRoleTemplates] = useState<RoleTemplate[]>([]);
+  const [shiftTemplates, setShiftTemplates] = useState<ShiftTemplate[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [channels, setChannels] = useState<Channel[]>([]);
   const [resources, setResources] = useState<WorkstationResource[]>([]);
@@ -1360,6 +1372,25 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
       (err) => {
         if (!auth.currentUser) return;
         console.warn('Role templates listener warning:', err.message);
+      },
+    );
+    return () => unsub();
+  }, [authReady, user, verifiedOrgId, actingMember]);
+
+  useEffect(() => {
+    if (!authReady || !user || !verifiedOrgId || !actingMember) {
+      setShiftTemplates([]);
+      return;
+    }
+    const q = query(collection(db, `orgs/${verifiedOrgId}/shiftTemplates`), where('orgId', '==', verifiedOrgId));
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        setShiftTemplates(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ShiftTemplate, 'id'>) })));
+      },
+      (err) => {
+        if (!auth.currentUser) return;
+        console.warn('Shift templates listener warning:', err.message);
       },
     );
     return () => unsub();
@@ -2486,24 +2517,24 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
           | 'attendanceWindowEnd'
         >
       >
-    ) => {
-      if (!activeOrgId) return;
+    ): Promise<boolean> => {
+      if (!activeOrgId) return false;
       const existing = members.find((m) => m.id === memberId);
-      if (!existing) return;
+      if (!existing) return false;
 
       if (!isAdmin && memberId === actingMember?.id) {
         pushToast('error', 'Delegated managers cannot edit their own attendance locations or time window.');
-        return;
+        return false;
       }
 
       // Hard Client Guard (mirrored in firestore.rules): Immutable Admin Immunity!
       if (!isAdmin && (existing.role === 'owner' || existing.role === 'admin')) {
         pushToast('error', 'Admin Immunity: Delegated managers cannot modify or remove an Owner/Admin.');
-        return;
+        return false;
       }
       if (!isAdmin && (patch.role === 'owner' || patch.role === 'admin')) {
         pushToast('error', 'Admin Immunity: Only an existing Admin/Owner can assign Admin authority.');
-        return;
+        return false;
       }
 
       // Derive role smoothly for non-admins based on whether they have any transferred perks
@@ -2513,10 +2544,13 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
         effectiveRole = effectivePermissions.length > 0 ? 'manager' : 'employee';
       }
 
-      const finalPatch = {
+      const rawPatch = {
         ...patch,
         ...(effectiveRole !== existing.role ? { role: effectiveRole } : {}),
       };
+      const finalPatch = Object.fromEntries(
+        Object.entries(rawPatch).filter(([, value]) => value !== undefined),
+      ) as typeof rawPatch;
 
       const path = `orgs/${activeOrgId}/members/${memberId}`;
       try {
@@ -2552,8 +2586,11 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
           severity: finalPatch.status === 'offboarded' || finalPatch.permissions !== undefined || finalPatch.role ? 'security' : 'info',
         });
         pushToast('success', `Updated ${existing.displayName}.`);
+        return true;
       } catch (err) {
+        pushToast('error', err instanceof Error ? err.message : 'Failed to save member changes.');
         handleFirestoreError(err, OperationType.UPDATE, path);
+        return false;
       }
     },
     [activeOrgId, members, isAdmin, writeAuditLog, pushToast]
@@ -4807,6 +4844,57 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
     [activeOrgId, isAdmin, pushToast],
   );
 
+  const saveShiftTemplate = useCallback(
+    async (params: {
+      id?: string;
+      name: string;
+      startTime: string;
+      endTime: string;
+      breakMinutes: number;
+      roleLabel?: string;
+    }) => {
+      if (!activeOrgId || (!isAdmin && !hasPerk('manage_shifts'))) return;
+      const templateId = params.id || makeId('stpl');
+      const path = `orgs/${activeOrgId}/shiftTemplates/${templateId}`;
+      const existing = shiftTemplates.find((t) => t.id === templateId);
+      try {
+        await setDoc(
+          doc(db, path),
+          {
+            id: templateId,
+            orgId: activeOrgId,
+            name: params.name.trim().slice(0, 80),
+            startTime: params.startTime,
+            endTime: params.endTime,
+            breakMinutes: Math.max(0, Math.min(180, Math.round(params.breakMinutes))),
+            ...(params.roleLabel?.trim() ? { roleLabel: params.roleLabel.trim().slice(0, 100) } : {}),
+            createdAt: existing?.createdAt ?? serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true },
+        );
+        pushToast('success', `Shift template "${params.name.trim()}" saved.`);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, path);
+      }
+    },
+    [activeOrgId, isAdmin, hasPerk, shiftTemplates, pushToast],
+  );
+
+  const deleteShiftTemplate = useCallback(
+    async (templateId: string) => {
+      if (!activeOrgId || (!isAdmin && !hasPerk('manage_shifts'))) return;
+      const path = `orgs/${activeOrgId}/shiftTemplates/${templateId}`;
+      try {
+        await deleteDoc(doc(db, path));
+        pushToast('success', 'Shift template deleted.');
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, path);
+      }
+    },
+    [activeOrgId, isAdmin, hasPerk, pushToast],
+  );
+
   const reportBrokenResource = useCallback(
     async (resourceId: string) => {
       if (!activeOrgId) return;
@@ -4866,6 +4954,7 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
     events,
     broadcasts,
     roleTemplates,
+    shiftTemplates,
     tasks,
     channels,
     resources,
@@ -4943,6 +5032,8 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
     resolveBroadcast,
     saveRoleTemplate,
     deleteRoleTemplate,
+    saveShiftTemplate,
+    deleteShiftTemplate,
     createTask,
     updateTaskProgress,
     canModerateChannel,

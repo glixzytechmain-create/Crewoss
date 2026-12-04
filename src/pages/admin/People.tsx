@@ -449,10 +449,14 @@ export default function AdminPeople() {
     invites,
     attendanceSessions,
     roleTemplates,
+    shiftTemplates,
     enrollEmployeeAccount,
     updateMemberAssignments,
     saveRoleTemplate,
     deleteRoleTemplate,
+    saveShiftTemplate,
+    deleteShiftTemplate,
+    createShift,
     createInvite,
     revokeInvite,
   } = useCrewOS()
@@ -492,6 +496,14 @@ export default function AdminPeople() {
   const [enrollHybridType, setEnrollHybridType] = useState<'fixed_days' | 'flexible_count'>('flexible_count')
   const [enrollHybridDays, setEnrollHybridDays] = useState<string[]>(['Wed', 'Fri'])
   const [enrollHybridCount, setEnrollHybridCount] = useState<number>(2)
+  const [enrollShiftDate, setEnrollShiftDate] = useState(() => new Date().toISOString().slice(0, 10))
+  const [enrollShiftStart, setEnrollShiftStart] = useState('09:00')
+  const [enrollShiftEnd, setEnrollShiftEnd] = useState('17:00')
+  const [enrollShiftBreak, setEnrollShiftBreak] = useState(30)
+  const [enrollShiftLabel, setEnrollShiftLabel] = useState('')
+  const [selectedShiftTplId, setSelectedShiftTplId] = useState('')
+  const [shiftTplName, setShiftTplName] = useState('')
+  const [savingShiftTpl, setSavingShiftTpl] = useState(false)
   const [enrollWsIds, setEnrollWsIds] = useState<string[]>([])
   const [enrollDeptIds, setEnrollDeptIds] = useState<string[]>([])
   const [selectedPerks, setSelectedPerks] = useState<MemberPermission[]>([])
@@ -533,6 +545,10 @@ export default function AdminPeople() {
       toast.error('Enter name, email, and at least one workspace/branch.')
       return
     }
+    if (!enrollShiftStart || !enrollShiftEnd || !enrollShiftDate) {
+      toast.error('Mandatory shift schedule required: select date, start time, and end time.')
+      return
+    }
     setEnrolling(true)
     try {
       const res = await enrollEmployeeAccount({
@@ -560,8 +576,22 @@ export default function AdminPeople() {
         primaryManagerId: actingMember?.id ?? members[0]?.id ?? '',
       })
       if (res.ok && res.receipt) {
+        const shiftRes = await createShift({
+          title: enrollShiftLabel.trim() || title.trim() || 'Opening Shift',
+          workspaceId: effectiveEnrollWsIds[0] ?? workspaces[0]?.id ?? 'remote',
+          teamId: enrollDeptIds[0] ?? '',
+          assignedMemberId: res.receipt.memberId,
+          date: enrollShiftDate,
+          startTime: enrollShiftStart,
+          endTime: enrollShiftEnd,
+          breakMinutes: enrollShiftBreak,
+          status: 'published',
+        })
+        if (!shiftRes.ok) {
+          toast.error(shiftRes.error || 'Account created, but initial shift could not be scheduled.')
+        }
         setReceipt(res.receipt)
-        toast.success(`Provisioned ${res.receipt.displayName}`)
+        toast.success(`Provisioned ${res.receipt.displayName} & scheduled shift`)
         setDisplayName('')
         setEmail('')
         setWhatsappPhone('')
@@ -904,6 +934,169 @@ export default function AdminPeople() {
               onDeleteTemplate={deleteRoleTemplate}
             />
 
+            {/* Mandatory Initial Shift + Optional Shift Templates */}
+            <div className="space-y-3 border-t border-rule pt-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="mono-label">Initial Shift Schedule (Mandatory)</span>
+                <span className="font-mono text-[10px] text-orange">Required to provision account</span>
+              </div>
+
+              {/* Optional Shift Templates */}
+              <div className="space-y-2 border border-rule bg-paper-2 p-3">
+                <div className="mono-label">Shift Templates (Optional)</div>
+                <div className="flex flex-wrap gap-2">
+                  {[
+                    { id: 'builtin-morning', name: 'Morning', startTime: '09:00', endTime: '17:00', breakMinutes: 30, roleLabel: 'Morning Shift' },
+                    { id: 'builtin-afternoon', name: 'Afternoon', startTime: '13:00', endTime: '21:00', breakMinutes: 30, roleLabel: 'Afternoon Shift' },
+                  ].map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedShiftTplId(preset.id)
+                        setEnrollShiftStart(preset.startTime)
+                        setEnrollShiftEnd(preset.endTime)
+                        setEnrollShiftBreak(preset.breakMinutes)
+                        setEnrollShiftLabel(preset.roleLabel)
+                      }}
+                      className={cn(
+                        'border px-2.5 py-1 font-mono text-[10px] uppercase',
+                        selectedShiftTplId === preset.id
+                          ? 'border-orange bg-orange/10 text-ink'
+                          : 'border-rule bg-paper text-ink-2 hover:border-ink',
+                      )}
+                    >
+                      {preset.name} ({preset.startTime}–{preset.endTime})
+                    </button>
+                  ))}
+                  {shiftTemplates.map((tpl) => (
+                    <button
+                      key={tpl.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedShiftTplId(tpl.id)
+                        setEnrollShiftStart(tpl.startTime)
+                        setEnrollShiftEnd(tpl.endTime)
+                        setEnrollShiftBreak(tpl.breakMinutes)
+                        setEnrollShiftLabel(tpl.roleLabel ?? tpl.name)
+                      }}
+                      className={cn(
+                        'border px-2.5 py-1 font-mono text-[10px] uppercase',
+                        selectedShiftTplId === tpl.id
+                          ? 'border-orange bg-orange/10 text-ink'
+                          : 'border-rule bg-paper text-ink-2 hover:border-ink',
+                      )}
+                    >
+                      {tpl.name} ({tpl.startTime}–{tpl.endTime})
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <input
+                    type="text"
+                    value={shiftTplName}
+                    onChange={(e) => setShiftTplName(e.target.value)}
+                    placeholder="Save current shift as template (optional)…"
+                    className="min-h-[34px] flex-1 min-w-[200px] border border-rule bg-paper px-2.5 text-[12px] text-ink"
+                  />
+                  <button
+                    type="button"
+                    disabled={savingShiftTpl}
+                    onClick={async () => {
+                      const trimmed = shiftTplName.trim()
+                      if (!trimmed || !enrollShiftStart || !enrollShiftEnd) {
+                        toast.error('Enter a template name and valid start/end times.')
+                        return
+                      }
+                      setSavingShiftTpl(true)
+                      try {
+                        await saveShiftTemplate({
+                          name: trimmed,
+                          startTime: enrollShiftStart,
+                          endTime: enrollShiftEnd,
+                          breakMinutes: enrollShiftBreak,
+                          roleLabel: enrollShiftLabel.trim() || trimmed,
+                        })
+                        setShiftTplName('')
+                      } finally {
+                        setSavingShiftTpl(false)
+                      }
+                    }}
+                    className="inline-flex min-h-[34px] items-center gap-1.5 border border-rule-2 bg-white px-3 font-mono text-[10px] uppercase text-ink hover:border-ink disabled:opacity-50"
+                  >
+                    <BookmarkPlus className="size-3.5 text-orange" /> Save Shift Template
+                  </button>
+                  {shiftTemplates.find((t) => t.id === selectedShiftTplId) && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await deleteShiftTemplate(selectedShiftTplId)
+                        setSelectedShiftTplId('')
+                      }}
+                      className="inline-flex min-h-[34px] items-center gap-1 border border-rule bg-white px-2.5 font-mono text-[10px] uppercase text-red hover:border-red"
+                    >
+                      <Trash2 className="size-3" /> Delete
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                <div>
+                  <label className="mono-label mb-1 block" htmlFor="enroll-shift-date">
+                    Shift Date *
+                  </label>
+                  <input
+                    id="enroll-shift-date"
+                    type="date"
+                    value={enrollShiftDate}
+                    onChange={(e) => setEnrollShiftDate(e.target.value)}
+                    className="min-h-[38px] w-full border border-rule bg-paper px-2.5 text-[12px] text-ink"
+                  />
+                </div>
+                <TimePicker24
+                  id="enroll-shift-start"
+                  label="Shift Start *"
+                  value={enrollShiftStart}
+                  onChange={setEnrollShiftStart}
+                />
+                <TimePicker24
+                  id="enroll-shift-end"
+                  label="Shift End *"
+                  value={enrollShiftEnd}
+                  onChange={setEnrollShiftEnd}
+                />
+                <div>
+                  <label className="mono-label mb-1 block" htmlFor="enroll-shift-break">
+                    Break (mins)
+                  </label>
+                  <input
+                    id="enroll-shift-break"
+                    type="number"
+                    min={0}
+                    max={180}
+                    value={enrollShiftBreak}
+                    onChange={(e) => setEnrollShiftBreak(Math.max(0, Number(e.target.value) || 0))}
+                    className="min-h-[38px] w-full border border-rule bg-paper px-2.5 font-mono text-[12px] text-ink"
+                  />
+                </div>
+                <div>
+                  <label className="mono-label mb-1 block" htmlFor="enroll-shift-label">
+                    Shift Label
+                  </label>
+                  <input
+                    id="enroll-shift-label"
+                    type="text"
+                    value={enrollShiftLabel}
+                    onChange={(e) => setEnrollShiftLabel(e.target.value)}
+                    placeholder="e.g. Opening Shift"
+                    className="min-h-[38px] w-full border border-rule bg-paper px-2.5 text-[12px] text-ink"
+                  />
+                </div>
+              </div>
+            </div>
+
             <button
               type="submit"
               disabled={enrolling}
@@ -1191,7 +1384,7 @@ export default function AdminPeople() {
                 onClick={async () => {
                   setSavingMember(true)
                   try {
-                    await updateMemberAssignments(editingMember.id, {
+                    const saved = await updateMemberAssignments(editingMember.id, {
                       displayName: editingMember.displayName.trim() || editingMember.displayName,
                       title: editingMember.title,
                       whatsappPhone: editingMember.whatsappPhone ?? '',
@@ -1220,7 +1413,9 @@ export default function AdminPeople() {
                         ? { chatModerationScope: editingMember.chatModerationScope }
                         : {}),
                     })
-                    toast.success(`Saved all changes for ${editingMember.displayName}`)
+                    if (saved) {
+                      setEditingMember(null)
+                    }
                   } finally {
                     setSavingMember(false)
                   }

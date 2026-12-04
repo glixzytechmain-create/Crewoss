@@ -703,3 +703,15 @@ export interface RoleTemplate {
   createdAt?: unknown;
   updatedAt?: unknown;
 }
+
+export interface ShiftTemplate {
+  id: string;
+  orgId: string;
+  name: string;
+  startTime: string;
+  endTime: string;
+  breakMinutes: number;
+  roleLabel?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
