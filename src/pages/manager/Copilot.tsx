@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { ArrowUpRight, Check, Copy, Loader2, Lock, RefreshCw, Send, Sparkles } from 'lucide-react'
+import { Check, Copy, Loader2, RefreshCw, Send, Sparkles } from 'lucide-react'
 import { PageHeader, SectionCard } from '@/components/ui/PageHeader'
 import { StatusDot, Tag } from '@/components/ui/StatusDot'
 import { useCrewOS } from '@/context/CrewOSContext'
@@ -151,7 +151,7 @@ export default function Copilot() {
       <PageHeader
         eyebrow="Crew Copilot"
         title="Shift brief"
-        meta="Grounded in authorized records only · chat is never used as input"
+        meta="Answers from your records only"
         actions={
           <Tag tone="green">
             <StatusDot tone="green" pulse /> Grounded
@@ -177,7 +177,7 @@ export default function Copilot() {
               <input
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
-                placeholder="Ask about today's shift, anomalies or leave…"
+                placeholder="Ask about your shift…"
                 className="h-11 flex-1 border border-paper/20 bg-transparent px-3 text-sm text-paper outline-none placeholder:text-paper/40 focus:border-orange"
               />
               <button
@@ -207,7 +207,7 @@ export default function Copilot() {
             <div className="flex items-center justify-center gap-2 border border-rule bg-paper p-6">
               <Loader2 className="size-4 animate-spin text-orange" />
               <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-muted">
-                Reading authorized records…
+                Checking records…
               </span>
             </div>
           )}
@@ -228,27 +228,25 @@ export default function Copilot() {
             </SectionCard>
           )}
 
-          <p className="flex items-start gap-2 text-[11px] leading-relaxed text-muted">
-            <ArrowUpRight className="mt-0.5 size-3.5 shrink-0 text-orange" />
-            Crew Copilot only reads attendance, roster, task, and leave records for your sites. Crew chat is never fed
-            into the model, eliminating prompt-injection risks.
+          <p className="text-[11px] leading-relaxed text-muted">
+            Reads only attendance, roster, tasks and leave. Never uses crew chat.
           </p>
 
-          <SectionCard title="Grounded sources" bodyClassName="divide-y divide-rule">
+          <SectionCard title="Sources" bodyClassName="divide-y divide-rule">
             {[
               {
                 name: 'Attendance',
-                detail: 'Signed sessions & geofence events',
+                detail: 'Check-ins',
                 value: `${evidence.counts.checkedIn} active`,
               },
               {
                 name: 'Roster',
-                detail: 'Shifts scheduled today',
+                detail: 'Today’s shifts',
                 value: `${evidence.counts.scheduled} shifts`,
               },
               {
                 name: 'Leave & Tasks',
-                detail: 'Open tasks and pending requests',
+                detail: 'Tasks and leave',
                 value: `${evidence.counts.openTasks} tasks · ${evidence.counts.pendingLeave} leave`,
               },
             ].map((s) => (
@@ -256,21 +254,19 @@ export default function Copilot() {
                 <StatusDot tone="green" />
                 <div className="min-w-0 flex-1">
                   <div className="text-[13px] text-ink">{s.name}</div>
-                  <div className="font-mono text-[10px] text-muted">{s.detail}</div>
+                  <div className="text-[11px] text-muted">{s.detail}</div>
                 </div>
-                <span className="font-mono text-[10px] text-muted">{s.value}</span>
+                <span className="text-[11px] text-muted">{s.value}</span>
               </div>
             ))}
-            <div className="flex items-center gap-2 px-4 py-2.5 font-mono text-[10px] uppercase tracking-[0.06em] text-muted">
-              <Lock className="size-3" /> Read-only · scoped to your sites
-            </div>
+            <div className="px-4 py-2.5 text-[11px] text-muted">Read-only</div>
           </SectionCard>
         </div>
 
         <div className="docket overflow-hidden">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rule px-4 py-3">
             <div>
-              <div className="mono-label">Daily Shift Brief</div>
+              <div className="mono-label">Today’s brief</div>
               <div className="text-[12px] text-muted">{evidence.scopeLabel}</div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -320,7 +316,7 @@ export default function Copilot() {
             <div className="space-y-4 p-5">
               <div className="flex items-center justify-between">
                 <Tag tone={brief.mode === 'gemini' ? 'green' : 'amber'}>
-                  {brief.mode === 'gemini' ? 'Gemini grounded' : 'Deterministic stats'}
+                  {brief.mode === 'gemini' ? 'Gemini' : 'Live data'}
                 </Tag>
                 <span className="font-mono text-[10px] text-muted">
                   {today}
@@ -344,7 +340,7 @@ export default function Copilot() {
               </div>
               {brief.suggestedActions?.length > 0 && (
                 <div>
-                  <div className="mono-label mb-2">Suggested actions (requires human confirmation)</div>
+                  <div className="mono-label mb-2">Suggested actions</div>
                   <ul className="space-y-1.5 text-[13px] text-ink-2">
                     {brief.suggestedActions.map((act, i) => (
                       <li key={i} className="border border-rule bg-paper-2 px-3 py-2">
@@ -359,10 +355,7 @@ export default function Copilot() {
           ) : (
             <div className="px-6 py-14 text-center">
               <Sparkles className="mx-auto size-6 text-muted" />
-              <p className="mt-3 text-[13px] text-muted">
-                Click &ldquo;Generate brief&rdquo; to compile a grounded operational snapshot from live Firestore
-                records.
-              </p>
+              <p className="mt-3 text-[13px] text-muted">Generate a brief from today’s records.</p>
             </div>
           )}
         </div>

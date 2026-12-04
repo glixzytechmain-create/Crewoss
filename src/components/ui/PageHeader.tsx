@@ -22,7 +22,7 @@ export function PageHeader({
           <span className="mono-label !text-ink">{eyebrow}</span>
         </div>
         <h1 className="mt-1.5 font-display text-2xl font-extrabold tracking-[-0.03em] md:text-[28px]">{title}</h1>
-        {meta && <div className="mt-1 font-mono text-[11px] text-muted">{meta}</div>}
+        {meta && <div className="mt-1 text-[12px] text-muted">{meta}</div>}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
     </div>

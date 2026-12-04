@@ -387,12 +387,7 @@ export default function Shell({ surface }: { surface: Surface }) {
               </motion.div>
             </AnimatePresence>
 
-            <footer className="mt-8 flex flex-wrap items-center justify-between gap-2 border-t border-rule pt-3 font-mono text-[10px] uppercase tracking-[0.1em] text-muted">
-              <span>CrewOS · {org?.name ?? 'Workspace'}</span>
-              <span>
-                {LABEL[surface]} surface · Tenant-isolated
-              </span>
-            </footer>
+            <div className="mt-8" />
           </div>
         </main>
 

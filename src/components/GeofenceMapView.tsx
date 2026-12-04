@@ -247,7 +247,7 @@ export function GeofenceMapView({
             })()}
           </svg>
           <div className="absolute bottom-2 left-3 right-3 flex items-center justify-between text-[11px] text-slate-400 font-mono">
-            <span>Scale radar · Add VITE_GOOGLE_MAPS_API_KEY in Secrets for street tiles</span>
+            <span>Site perimeter · not to scale</span>
             <span>N ↑</span>
           </div>
         </div>

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { KeyRound, RefreshCw, ShieldCheck } from 'lucide-react'
+import { KeyRound, RefreshCw } from 'lucide-react'
 import { toast } from 'sonner'
 import { PageHeader, SectionCard } from '@/components/ui/PageHeader'
 import { StatusDot, Tag } from '@/components/ui/StatusDot'
@@ -113,7 +113,7 @@ export default function ManagerKeyPage() {
       <PageHeader
         eyebrow="ManagerKey"
         title="Issue a key"
-        meta="Single use · expires in 60 seconds · server-verified GPS gate"
+        meta="One-time code · 60 seconds"
         actions={
           <Tag tone="orange">
             <StatusDot tone="orange" pulse /> Issuing as {actingMember.displayName}
@@ -124,13 +124,11 @@ export default function ManagerKeyPage() {
       {error && <div className="border border-red/30 bg-red/5 px-4 py-3 text-[13px] text-red">{error}</div>}
 
       <div className="grid items-start gap-5 lg:grid-cols-[1fr_1fr]">
-        <SectionCard title="Gate requests waiting" eyebrow={`${pendingChallenges.length} active`}>
+        <SectionCard title="Waiting to check in" eyebrow={`${pendingChallenges.length} active`}>
           {pendingChallenges.length === 0 ? (
             <div className="py-10 text-center">
-              <KeyRound className="mx-auto size-6 text-muted" />
-              <p className="mt-3 text-[13px] text-muted">
-                No crew members are currently waiting at the GPS gate. When someone verifies their location on
-                Attendance, their request will appear here.
+              <p className="text-[13px] text-muted">
+                No one is waiting. It appears here when a crew member checks in.
               </p>
             </div>
           ) : (
@@ -139,27 +137,25 @@ export default function ManagerKeyPage() {
                 <li key={req.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
                   <div>
                     <div className="text-[14px] font-medium text-ink">{req.employeeName}</div>
-                    <div className="font-mono text-[11px] text-muted">
-                      {req.workspaceName} · {req.intent.replace('_', ' ')} · {Math.round(req.distanceMeters)}m from zone
+                    <div className="text-[12px] text-muted">
+                      {req.workspaceName} · {Math.round(req.distanceMeters)}m away
                     </div>
                   </div>
                   <button
                     type="button"
                     disabled={issuingId === req.id}
                     onClick={() => void handleIssuePin(req.id)}
-                    className="inline-flex min-h-[38px] items-center gap-1.5 bg-ink px-3.5 font-mono text-[10px] uppercase tracking-[0.1em] text-paper hover:bg-orange disabled:opacity-50"
+                    className="inline-flex min-h-[38px] items-center bg-ink px-3.5 text-[12px] font-medium text-paper hover:bg-orange disabled:opacity-50"
                   >
-                    <KeyRound className="size-3.5" />
-                    {issuingId === req.id ? 'Issuing…' : req.status === 'pin_issued' ? 'Reissue PIN' : 'Issue 60s PIN'}
+                    {issuingId === req.id ? 'Issuing…' : req.status === 'pin_issued' ? 'New code' : 'Issue code'}
                   </button>
                 </li>
               ))}
             </ul>
           )}
 
-          <p className="mt-4 flex items-start gap-2 border-t border-rule pt-3 text-[11px] leading-relaxed text-muted">
-            <ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-orange" />
-            PINs are generated in-memory on the server, never logged, and bound to a verified geofence token.
+          <p className="mt-4 border-t border-rule pt-3 text-[11px] leading-relaxed text-muted">
+            Codes are generated on the server and never stored.
           </p>
         </SectionCard>
 
@@ -218,16 +214,14 @@ export default function ManagerKeyPage() {
               </div>
 
               <div className="flex items-center justify-between border-t border-rule px-4 py-3">
-                <span className="font-mono text-[9px] uppercase tracking-[0.1em] text-muted">
-                  Signed by {actingMember.displayName}
-                </span>
+                <span className="text-[11px] text-muted">Issued by {actingMember.displayName}</span>
                 <button
                   type="button"
                   disabled={issuingId === issued.challengeId}
                   onClick={() => void handleIssuePin(issued.challengeId)}
-                  className="inline-flex items-center gap-1.5 border border-rule-2 bg-white px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.12em] text-ink-2 transition-colors hover:border-ink hover:text-ink"
+                  className="inline-flex items-center gap-1.5 border border-rule-2 bg-white px-2.5 py-1.5 text-[12px] font-medium text-ink-2 transition-colors hover:border-ink hover:text-ink"
                 >
-                  <RefreshCw className="size-3" /> Reissue
+                  <RefreshCw className="size-3" /> New code
                 </button>
               </div>
             </>
@@ -237,7 +231,7 @@ export default function ManagerKeyPage() {
                 <KeyRound className="size-5 text-muted" />
               </div>
               <p className="mt-4 max-w-[16rem] text-[13px] text-muted">
-                No live key displayed. Issue a PIN for a crew member waiting at the gate.
+                No active code. Issue one when someone is waiting.
               </p>
             </div>
           )}

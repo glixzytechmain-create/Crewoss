@@ -8,11 +8,9 @@ import {
   Check,
   Coffee,
   Delete,
-  Lock,
   LogOut,
   MapPin,
   RefreshCw,
-  ShieldCheck,
 } from 'lucide-react'
 import { PageHeader, SectionCard } from '@/components/ui/PageHeader'
 import { StatusDot, Tag } from '@/components/ui/StatusDot'
@@ -699,7 +697,7 @@ export default function Attendance() {
         actions={
           <Tag tone={activeSession ? (activeSession.status === 'on_break' ? 'amber' : 'green') : 'orange'}>
             <StatusDot tone={activeSession ? (activeSession.status === 'on_break' ? 'amber' : 'green') : 'orange'} pulse />
-            {activeSession ? (activeSession.status === 'on_break' ? 'On break' : 'Checked in') : 'Gate ready'}
+            {activeSession ? (activeSession.status === 'on_break' ? 'On break' : 'Checked in') : 'Ready to check in'}
           </Tag>
         }
       />
@@ -947,7 +945,7 @@ export default function Attendance() {
                             onClick={() => void finalizeClockOut()}
                             className="inline-flex h-10 items-center justify-center gap-2 bg-ink px-5 font-mono text-[10px] uppercase tracking-[0.08em] text-paper hover:bg-orange disabled:opacity-50"
                           >
-                            {busy ? 'Clocking out…' : 'Yes, Confirm Clock Out'}
+                            {busy ? 'Clocking out…' : 'Clock out'}
                           </button>
                           <button
                             type="button"
@@ -977,8 +975,8 @@ export default function Attendance() {
                 ) : (
                   <>
                     <div className="flex items-center justify-between">
-                      <span className="mono-label">Step 01 · Verify geofence</span>
-                      <span className="font-mono text-[10px] text-muted">read once · server-verified</span>
+                      <span className="text-[13px] font-medium text-ink">Check location</span>
+                      <span className="text-[11px] text-muted">Read once</span>
                     </div>
                 <div className="mt-2.5">
                   <GeofenceMapView
@@ -1011,10 +1009,10 @@ export default function Attendance() {
                       {intent === 'clock_in' ? 'Clock in' : 'Clock out'}
                     </span>
                   </div>
-                  <div className="mt-1 font-mono text-[10px] text-muted">
+                  <div className="mt-1 text-[11px] text-muted">
                     {intent === 'clock_out'
-                      ? 'Clock-out verifies your geofence and asks for a one-time confirmation (no Manager PIN required).'
-                      : 'Your manager receives a single-use 60s ManagerKey PIN once GPS is inside the perimeter.'}
+                      ? 'We confirm your location, then clock you out. No manager code needed.'
+                      : 'Your manager gets a one-time code once you are inside the site.'}
                   </div>
                 </div>
 
@@ -1028,7 +1026,7 @@ export default function Attendance() {
                       Are you sure you want to clock out?
                     </div>
                     <p className="text-[12px] text-ink-2">
-                      Geofence verified ({Math.round(pendingGeoForClockOut?.distanceMeters ?? 0)} m). Confirming will end your active shift at {activeWorkspace?.name}.
+                      Location verified ({Math.round(pendingGeoForClockOut?.distanceMeters ?? 0)} m). This ends your shift at {activeWorkspace?.name}.
                     </p>
                     <div className="flex flex-wrap gap-2">
                       <button
@@ -1037,7 +1035,7 @@ export default function Attendance() {
                         onClick={() => void finalizeClockOut()}
                         className="inline-flex h-10 items-center justify-center gap-2 bg-ink px-5 font-mono text-[10px] uppercase tracking-[0.08em] text-paper hover:bg-orange disabled:opacity-50"
                       >
-                        {busy ? 'Clocking out…' : 'Yes, Confirm Clock Out'}
+                        {busy ? 'Clocking out…' : 'Clock out'}
                       </button>
                       <button
                         type="button"
@@ -1061,12 +1059,11 @@ export default function Attendance() {
                   >
                     {busy ? (
                       <>
-                        <RefreshCw className="size-4 animate-spin" />{' '}
-                        {intent === 'clock_out' ? 'Verifying GPS for clock-out…' : 'Checking GPS & requesting ManagerKey…'}
+                        <RefreshCw className="size-4 animate-spin" /> Checking location…
                       </>
                     ) : (
                       <>
-                        {intent === 'clock_out' ? 'Verify GPS & Clock Out' : 'Verify GPS & request ManagerKey'}{' '}
+                        {intent === 'clock_out' ? 'Clock out' : 'Check in at this site'}{' '}
                         <ArrowRight className="size-4" />
                       </>
                     )}
@@ -1080,14 +1077,14 @@ export default function Attendance() {
             {step === 'pin' && (
               <div className="mx-auto mt-5 max-w-[380px]">
                 <div className="flex items-center justify-between">
-                  <span className="mono-label">Step 02 · Enter ManagerKey</span>
-                  <span className="font-mono text-[10px] text-muted">
-                    {issuedExpiresAt ? `Expires ${formatClock(issuedExpiresAt)}` : '60s window'}
+                  <span className="text-[13px] font-medium text-ink">Enter manager code</span>
+                  <span className="text-[11px] text-muted">
+                    {issuedExpiresAt ? `Expires ${formatClock(issuedExpiresAt)}` : 'Expires in 60s'}
                   </span>
                 </div>
                 <p className="mt-1 text-[12px] text-muted">
                   Ask <span className="font-medium text-ink">{primaryManager?.displayName ?? 'your manager'}</span> for
-                  the 6-digit PIN issued for this {intent === 'clock_in' ? 'check-in' : 'check-out'}.
+                  the 6-digit code.
                 </p>
 
                 <div className="mt-3">
@@ -1165,9 +1162,7 @@ export default function Attendance() {
                     {intent === 'clock_in' ? <ArrowRight className="size-4" /> : <LogOut className="size-4" />}
                   </button>
                 </div>
-                <p className="mt-2 flex items-center justify-center gap-1.5 font-mono text-[9px] uppercase tracking-[0.1em] text-muted">
-                  <Lock className="size-3" /> Single use · 60-second window · 3 attempts max
-                </p>
+                <p className="mt-2 text-center text-[11px] text-muted">Works once · expires in 60 seconds</p>
                 {challengeId && (
                   <button
                     type="button"
@@ -1176,9 +1171,9 @@ export default function Attendance() {
                       await updateManagerKeyRequest(challengeId, { status: 'escalated' })
                       setError('Escalated to backup manager / admin review.')
                     }}
-                    className="mt-3 w-full text-center font-mono text-[10px] uppercase tracking-[0.08em] text-orange hover:underline disabled:opacity-50"
+                    className="mt-3 w-full text-center text-[11px] text-orange hover:underline disabled:opacity-50"
                   >
-                    Manager unavailable? Escalate to backup / admin
+                    No manager? Request backup
                   </button>
                 )}
               </div>
@@ -1193,7 +1188,7 @@ export default function Attendance() {
                   {lastReceipt.intent === 'clock_in' ? 'Checked in' : 'Checked out'} at {lastReceipt.timestamp}
                 </h2>
                 <p className="mt-1 max-w-xs text-[13px] text-muted">
-                  Verified with {lastReceipt.issuer}. Location was read once and attached to the attendance ledger.
+                  Verified by {lastReceipt.issuer} · location recorded once.
                 </p>
                 <div className="mt-4 grid w-full max-w-xs grid-cols-2 gap-px border border-rule bg-rule">
                   {[
@@ -1229,7 +1224,7 @@ export default function Attendance() {
         </div>
 
         <div className="space-y-4">
-          <SectionCard title="Shift" bodyClassName="divide-y divide-rule">
+          <SectionCard title="Shift details" bodyClassName="divide-y divide-rule">
             {[
               ['Site', activeWorkspace?.name ?? '—'],
               ['Role', actingMember.title],
@@ -1238,15 +1233,15 @@ export default function Attendance() {
               ['Supervisor', primaryManager?.displayName ?? '—'],
             ].map(([k, v]) => (
               <div key={k} className="flex items-center justify-between px-4 py-2.5">
-                <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-muted">{k}</span>
+                <span className="text-[12px] text-muted">{k}</span>
                 <span className="text-[13px] text-ink">{v}</span>
               </div>
             ))}
           </SectionCard>
 
-          <SectionCard title="Audit trail" bodyClassName="p-4">
+          <SectionCard title="Today" bodyClassName="p-4">
             {myAuditTrail.length === 0 ? (
-              <p className="text-[12px] text-muted">No attendance events recorded yet.</p>
+              <p className="text-[12px] text-muted">Nothing yet.</p>
             ) : (
               <ol className="space-y-3">
                 {myAuditTrail.map((evt, i) => (
@@ -1267,7 +1262,7 @@ export default function Attendance() {
             )}
           </SectionCard>
 
-          <SectionCard title="Missed punch?" eyebrow="Correction" bodyClassName="p-4">
+          <SectionCard title="Request a correction" bodyClassName="p-4">
             <form onSubmit={(e) => void handleCorrectionRequest(e)} className="space-y-2.5">
               <textarea
                 rows={2}
@@ -1276,7 +1271,7 @@ export default function Attendance() {
                   setCorrectionReason(e.target.value)
                   setCorrectionSent(false)
                 }}
-                placeholder="Explain missed clock-in/out time for manager review…"
+                placeholder="What happened?"
                 className="w-full border border-rule bg-paper p-2.5 text-[12px] text-ink"
               />
               {correctionSent && (
@@ -1292,15 +1287,9 @@ export default function Attendance() {
             </form>
           </SectionCard>
 
-          <div className="border border-rule bg-white p-4">
-            <div className="flex items-center gap-2">
-              <ShieldCheck className="size-4 text-orange" />
-              <span className="mono-label !text-ink">Privacy</span>
-            </div>
-            <p className="mt-2 text-[12px] leading-relaxed text-muted">
-              Location is read once, at check-in or check-out. CrewOS does not track movement before or after the shift.
-            </p>
-          </div>
+          <p className="px-1 text-[11px] leading-relaxed text-muted">
+            Location is read once when you check in or out. No background tracking.
+          </p>
         </div>
       </div>
     </div>
