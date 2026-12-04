@@ -22,7 +22,7 @@ interface AskCrewResult {
 }
 
 export default function Copilot() {
-  const { members, workspaces, shifts, attendanceSessions, attendanceEvents, leaveRequests, tasks } = useCrewOS()
+  const { org, members, workspaces, shifts, attendanceSessions, attendanceEvents, leaveRequests, tasks } = useCrewOS()
 
   const [input, setInput] = useState('')
   const [asked, setAsked] = useState<string | null>(null)
@@ -106,7 +106,7 @@ export default function Copilot() {
       const res = await fetch('/api/ai/ask-crew', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...headers },
-        body: JSON.stringify({ question: trimmed, evidence }),
+        body: JSON.stringify({ orgId: org?.id, question: trimmed, evidence }),
       })
       const json = await res.json()
       setAskResult(json)
@@ -128,7 +128,7 @@ export default function Copilot() {
       const res = await fetch('/api/ai/shift-brief', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...headers },
-        body: JSON.stringify(evidence),
+        body: JSON.stringify({ orgId: org?.id, ...evidence }),
       })
       const json = (await res.json()) as ShiftBriefResponse
       setBrief(json)

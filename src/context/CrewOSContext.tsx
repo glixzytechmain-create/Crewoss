@@ -3043,44 +3043,28 @@ export function CrewOSProvider({ children }: { children: React.ReactNode }) {
       if (!activeOrgId || !actingMember) {
         return { ok: false, error: 'No active organization session.' };
       }
-      const sess = attendanceSessions.find((s) => s.id === sessionId);
-      if (!sess) return { ok: false, error: 'Session not found.' };
-      const now = Date.now();
-      const target = (sess.productivityPings ?? []).find((p) => p.id === pingId);
-      if (!target) return { ok: false, error: 'Ping not found.' };
-      const expired = new Date(target.expiresAt).getTime() < now;
-      const nextStatus = expired ? ('missed' as const) : ('answered' as const);
-      const updated = (sess.productivityPings ?? []).map((p) =>
-        p.id === pingId
-          ? {
-              ...p,
-              status: nextStatus,
-              answeredAt: new Date(now).toISOString(),
-              ...(note?.trim() ? { note: note.trim().slice(0, 200) } : {}),
-            }
-          : p
-      );
-      await updateDoc(doc(db, `orgs/${activeOrgId}/attendanceSessions/${sessionId}`), {
-        productivityPings: updated,
-        updatedAt: serverTimestamp(),
-      });
-      await setDoc(doc(db, `orgs/${activeOrgId}/attendanceEvents/${makeId('att')}`), {
-        orgId: activeOrgId,
-        sessionId,
-        employeeId: sess.employeeId,
-        workspaceId: sess.workspaceId,
-        eventType: 'productivity_ping_answered',
-        actorMemberId: actingMember.id,
-        reason: expired ? 'Responded after 5-min window (marked missed)' : note?.trim() || 'Confirmed active on shift',
-        serverTimestampIso: new Date(now).toISOString(),
-        createdAt: serverTimestamp(),
-      });
-      if (expired) {
-        return { ok: false, error: '5-minute window expired — flagged for manager review.' };
+      try {
+        const headers = await getAuthHeader();
+        const resp = await fetch('/api/attendance/answer-ping', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...headers },
+          body: JSON.stringify({
+            orgId: activeOrgId,
+            sessionId,
+            pingId,
+            note: note?.trim() || '',
+          }),
+        });
+        const json = (await resp.json()) as { ok?: boolean; error?: string };
+        if (!resp.ok || !json.ok) {
+          return { ok: false, error: json.error || 'Failed to confirm productivity ping.' };
+        }
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : 'Network error confirming ping.' };
       }
-      return { ok: true };
     },
-    [activeOrgId, actingMember, attendanceSessions]
+    [activeOrgId, actingMember]
   );
 
   const rejectAttendanceSession = useCallback(

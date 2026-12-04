@@ -59,6 +59,38 @@ export class ManagerKeyVault {
   static MAX_ATTEMPTS = 5;
   static LOCKOUT_COOLDOWN_MS = 30_000;
   static ATTESTATION_TTL_MS = 120_000;
+  static MAX_CACHED_CHALLENGES = 5_000;
+  static CHALLENGE_RETENTION_MS = 10 * 60_000;
+
+  private pruneMemory(nowMs: number) {
+    if (this.challenges.size > 1_000) {
+      for (const [id, ch] of this.challenges) {
+        if (ch.consumed || nowMs - ch.createdAtMs > ManagerKeyVault.CHALLENGE_RETENTION_MS) {
+          this.challenges.delete(id);
+        }
+      }
+      while (this.challenges.size > ManagerKeyVault.MAX_CACHED_CHALLENGES) {
+        const oldest = this.challenges.keys().next().value;
+        if (!oldest) break;
+        this.challenges.delete(oldest);
+      }
+    }
+    if (this.idempotencyIndex.size > ManagerKeyVault.MAX_CACHED_CHALLENGES) {
+      for (const [k, cid] of this.idempotencyIndex) {
+        if (!this.challenges.has(cid)) this.idempotencyIndex.delete(k);
+      }
+      while (this.idempotencyIndex.size > ManagerKeyVault.MAX_CACHED_CHALLENGES) {
+        const oldest = this.idempotencyIndex.keys().next().value;
+        if (!oldest) break;
+        this.idempotencyIndex.delete(oldest);
+      }
+    }
+    if (this.employeeCooldownUntil.size > 1_000) {
+      for (const [k, until] of this.employeeCooldownUntil) {
+        if (nowMs >= until) this.employeeCooldownUntil.delete(k);
+      }
+    }
+  }
 
   signGeofenceAttestation(payload: Omit<GeofenceAttestationPayload, 'issuedAtMs' | 'expiresAtMs'>, nowMs = Date.now()): string {
     const full: GeofenceAttestationPayload = {
@@ -174,6 +206,7 @@ export class ManagerKeyVault {
     nowMs?: number;
   }): { ok: true; challenge: VaultChallenge; deduplicated: boolean } | { ok: false; code: string; error: string } {
     const nowMs = params.nowMs ?? Date.now();
+    this.pruneMemory(nowMs);
 
     // Cooldown check
     const cooldownKey = `${params.orgId}:${params.employeeId}`;

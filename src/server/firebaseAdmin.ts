@@ -77,6 +77,27 @@ export async function verifyOrgMemberScope(uid: string, orgId: string): Promise<
   return { member, isAdmin, hasPerk };
 }
 
+export async function resolveActiveOrgScope(
+  uid: string,
+  requestedOrgId?: string,
+): Promise<{ orgId: string; scope: VerifiedMemberScope } | null> {
+  const db = getAdminFirestore();
+  if (!db) return null;
+
+  let orgId = requestedOrgId?.trim() || '';
+  if (!orgId) {
+    const userSnap = await db.doc(`users/${uid}`).get();
+    if (!userSnap.exists) return null;
+    const data = userSnap.data() as { activeOrgId?: string; orgIds?: string[] };
+    orgId = data.activeOrgId || data.orgIds?.[0] || '';
+  }
+  if (!orgId) return null;
+
+  const scope = await verifyOrgMemberScope(uid, orgId);
+  if (!scope) return null;
+  return { orgId, scope };
+}
+
 export async function fetchScopedAiEvidence(uid: string, orgId: string) {
   const db = getAdminFirestore();
   if (!db) return null;
@@ -87,18 +108,19 @@ export async function fetchScopedAiEvidence(uid: string, orgId: string) {
   const canSeeOrgWide = isAdmin;
   const allowedWs = new Set(member.workspaceIds ?? []);
   const filterByWs = <T extends { workspaceId?: string }>(items: T[]): T[] => {
-    if (canSeeOrgWide || allowedWs.size === 0) return items;
+    if (canSeeOrgWide) return items;
+    if (allowedWs.size === 0) return [];
     return items.filter((i) => !i.workspaceId || allowedWs.has(i.workspaceId));
   };
 
   const [membersSnap, shiftsSnap, sessionsSnap, leaveSnap, tasksSnap, wsSnap, resSnap] = await Promise.all([
-    db.collection(`orgs/${orgId}/members`).get(),
-    db.collection(`orgs/${orgId}/shifts`).get(),
-    db.collection(`orgs/${orgId}/attendanceSessions`).get(),
-    db.collection(`orgs/${orgId}/leaveRequests`).get(),
-    db.collection(`orgs/${orgId}/tasks`).get(),
-    db.collection(`orgs/${orgId}/workspaces`).get(),
-    db.collection(`orgs/${orgId}/resources`).get(),
+    db.collection(`orgs/${orgId}/members`).limit(100).get(),
+    db.collection(`orgs/${orgId}/shifts`).limit(100).get(),
+    db.collection(`orgs/${orgId}/attendanceSessions`).limit(100).get(),
+    db.collection(`orgs/${orgId}/leaveRequests`).limit(100).get(),
+    db.collection(`orgs/${orgId}/tasks`).limit(100).get(),
+    db.collection(`orgs/${orgId}/workspaces`).limit(50).get(),
+    db.collection(`orgs/${orgId}/resources`).limit(100).get(),
   ]);
 
   const mapDocs = (snap: FirebaseFirestore.QuerySnapshot): Array<Record<string, unknown> & { id: string; workspaceId?: string }> =>

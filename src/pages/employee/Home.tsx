@@ -473,6 +473,7 @@ export default function EmployeeHome() {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', ...headers },
                 body: JSON.stringify({
+                  orgId: org?.id,
                   question: askQuestion.trim(),
                   orgName: org?.name ?? 'CrewOS',
                   date: today,

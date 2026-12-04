@@ -438,7 +438,7 @@ service cloud.firestore {
         && (!('shiftIntent' in data) || isValidString(data.shiftIntent, 0, 500))
         && (!('wrapUpNote' in data) || isValidString(data.wrapUpNote, 0, 500))
         && (!('dayClassification' in data) || data.dayClassification in ['full_day', 'half_day', 'unpresent', 'rejected'])
-        && (!('productivityPings' in data) || isValidBoundedList(data.productivityPings, 3))
+        && (!('productivityPings' in data) || (data.productivityPings is list && data.productivityPings.size() <= 3 && (data.productivityPings.size() == 0 || data.productivityPings[0] is map)))
         && (!('reviewedBy' in data) || isValidString(data.reviewedBy, 0, 128))
         && (!('reviewNote' in data) || isValidString(data.reviewNote, 0, 300))
         && data.createdAt is timestamp
@@ -998,12 +998,22 @@ service cloud.firestore {
       match /attendanceSessions/{sessionId} {
         allow get: if isValidId(orgId) && isValidId(sessionId) && hasActiveOrgAccess(orgId);
         allow list: if hasActiveOrgAccess(orgId) && resource.data.orgId == orgId;
-        allow create: if isValidId(orgId) && isValidId(sessionId) && isValidAttendanceSession(incoming(), orgId, sessionId) && incoming().createdAt == request.time && incoming().updatedAt == request.time && hasActiveOrgAccess(orgId) && (hasPerk(orgId, 'issue_managerkey_pins') || incoming().employeeId == getMemberId(orgId));
+        allow create: if isValidId(orgId) && isValidId(sessionId) && isValidAttendanceSession(incoming(), orgId, sessionId) && incoming().createdAt == request.time && incoming().updatedAt == request.time && hasActiveOrgAccess(orgId) && (
+          hasPerk(orgId, 'issue_managerkey_pins') ||
+          (
+            incoming().employeeId == getMemberId(orgId) &&
+            incoming().status == 'checked_in' &&
+            incoming().breakMinutes == 0 &&
+            !('productivityPings' in incoming()) &&
+            !('reviewedBy' in incoming()) &&
+            (!('dayClassification' in incoming()) || incoming().dayClassification in ['full_day', 'half_day'])
+          )
+        );
         allow update: if isValidId(orgId) && isValidId(sessionId) && isValidAttendanceSession(incoming(), orgId, sessionId) && incoming().id == existing().id && incoming().orgId == existing().orgId && incoming().employeeId == existing().employeeId && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time && (
           isOrgAdmin(orgId) ||
           ((hasPerk(orgId, 'issue_managerkey_pins') || hasPerk(orgId, 'manage_shifts')) && incoming().diff(existing()).affectedKeys().hasOnly(['productivityPings', 'status', 'dayClassification', 'reviewedBy', 'reviewNote', 'overrideReason', 'updatedAt'])) ||
           (existing().status != 'checked_out' && hasActiveOrgAccess(orgId) && hasPerk(orgId, 'issue_managerkey_pins') && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'clockOutAt', 'breakStartedAt', 'breakMinutes', 'overrideReason', 'updatedAt'])) ||
-          (!(existing().status in ['checked_out', 'rejected']) && hasActiveOrgAccess(orgId) && existing().employeeId == getMemberId(orgId) && incoming().status in ['checked_in', 'on_break', 'checked_out'] && incoming().diff(existing()).affectedKeys().hasOnly(['productivityPings', 'wrapUpNote', 'status', 'clockOutAt', 'breakStartedAt', 'breakMinutes', 'updatedAt']))
+          (!(existing().status in ['checked_out', 'rejected']) && hasActiveOrgAccess(orgId) && existing().employeeId == getMemberId(orgId) && incoming().status in ['checked_in', 'on_break', 'checked_out'] && incoming().diff(existing()).affectedKeys().hasOnly(['wrapUpNote', 'status', 'clockOutAt', 'breakStartedAt', 'breakMinutes', 'updatedAt']))
         );
         allow delete: if false;
       }

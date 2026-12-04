@@ -1,12 +1,18 @@
 import 'dotenv/config';
 import express, { type Request, type Response, type NextFunction } from 'express';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decodeProtectedHeader, importX509, jwtVerify } from 'jose';
 import { GoogleGenAI, Type } from '@google/genai';
 import { sharedManagerKeyVault } from './src/server/managerKeyVault.ts';
-import { fetchScopedAiEvidence, getAdminFirestore, verifyOrgMemberScope } from './src/server/firebaseAdmin.ts';
+import {
+  fetchScopedAiEvidence,
+  getAdminFirestore,
+  resolveActiveOrgScope,
+  verifyOrgMemberScope,
+} from './src/server/firebaseAdmin.ts';
 import type { GeofenceZone, ShiftBriefResponse } from './src/types/crewos.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -205,11 +211,23 @@ function buildDeterministicShiftBrief(input: {
 // ---------------------------------------------------------------------------
 // Express Application Setup
 // ---------------------------------------------------------------------------
-function createRateLimiter(windowMs: number, maxRequests: number) {
+function createRateLimiter(windowMs: number, maxRequests: number, keyByPath = false) {
+  const MAX_BUCKETS = 10_000;
   const buckets = new Map<string, { count: number; resetAt: number }>();
   return (req: AuthedRequest, res: express.Response, next: express.NextFunction) => {
-    const key = `${req.path}:${req.authUser?.uid || req.ip || 'anon'}`;
+    const actor = req.authUser?.uid || req.ip || 'anon';
+    const key = keyByPath ? `${req.baseUrl}${req.path}:${actor}` : actor;
     const now = Date.now();
+    if (buckets.size > 2_000) {
+      for (const [k, b] of buckets) {
+        if (now > b.resetAt) buckets.delete(k);
+      }
+      while (buckets.size >= MAX_BUCKETS) {
+        const oldest = buckets.keys().next().value;
+        if (!oldest) break;
+        buckets.delete(oldest);
+      }
+    }
     const existing = buckets.get(key);
     if (!existing || now > existing.resetAt) {
       buckets.set(key, { count: 1, resetAt: now + windowMs });
@@ -217,6 +235,7 @@ function createRateLimiter(windowMs: number, maxRequests: number) {
       return;
     }
     if (existing.count >= maxRequests) {
+      res.setHeader('Retry-After', String(Math.max(1, Math.ceil((existing.resetAt - now) / 1000))));
       res.status(429).json({ error: 'Too many requests. Please wait a moment and try again.' });
       return;
     }
@@ -259,14 +278,31 @@ export function createApiApp() {
 
   app.use(express.json({ limit: '512kb' }));
 
-  const globalApiLimiter = createRateLimiter(60_000, 120);
-  const pinLimiter = createRateLimiter(60_000, 20);
-  const inviteLimiter = createRateLimiter(60_000, 15);
-  const aiLimiter = createRateLimiter(60_000, 25);
+  const globalApiLimiter = createRateLimiter(60_000, 120, false);
+  const pinLimiter = createRateLimiter(60_000, 20, true);
+  const inviteLimiter = createRateLimiter(60_000, 15, true);
+  const aiLimiter = createRateLimiter(60_000, 25, true);
   app.use('/api', globalApiLimiter);
   app.use('/api/managerkey', requireFirebaseAuth, pinLimiter);
   app.use('/api/invites', requireFirebaseAuth, inviteLimiter);
-  app.use('/api/ai', requireFirebaseAuth, aiLimiter);
+  app.use('/api/ai', requireFirebaseAuth, aiLimiter, async (req: AuthedRequest, res: Response, next: NextFunction) => {
+    if (!getAdminFirestore()) {
+      next();
+      return;
+    }
+    const requestedOrgId = typeof req.body?.orgId === 'string' ? req.body.orgId : undefined;
+    const resolved = await resolveActiveOrgScope(req.authUser!.uid, requestedOrgId);
+    if (!resolved) {
+      res.status(403).json({ error: 'Active organization membership is required to use Crew Copilot.' });
+      return;
+    }
+    if (req.path === '/shift-brief' && !resolved.scope.hasPerk('use_copilot')) {
+      res.status(403).json({ error: 'Crew Copilot Shift Brief requires the use_copilot perk.' });
+      return;
+    }
+    (req as AuthedRequest & { resolvedOrgId?: string }).resolvedOrgId = resolved.orgId;
+    next();
+  });
 
   // Health probe
   app.get('/api/health', (_req, res) => {
@@ -274,7 +310,7 @@ export function createApiApp() {
   });
 
   // 1. Server-Authoritative Geofence Evaluation (Phase 2)
-  app.post('/api/attendance/verify-geofence', requireFirebaseAuth, (req: AuthedRequest, res) => {
+  app.post('/api/attendance/verify-geofence', requireFirebaseAuth, async (req: AuthedRequest, res) => {
     const body = req.body ?? {};
     const {
       orgId,
@@ -298,7 +334,30 @@ export function createApiApp() {
       observedAtMs?: number;
     };
 
-    if (!orgId || !employeeId || !workspaceId || !Array.isArray(assignedWorkspaceIds) || !Array.isArray(zones)) {
+    if (!orgId || !employeeId || !workspaceId) {
+      res.status(400).json({ error: 'Missing required geofence verification parameters.' });
+      return;
+    }
+
+    let authoritativeAssignedIds = Array.isArray(assignedWorkspaceIds) ? assignedWorkspaceIds : [];
+    let authoritativeZones = Array.isArray(zones) ? zones : [];
+
+    const adminDb = getAdminFirestore();
+    if (adminDb) {
+      const callerScope = await verifyOrgMemberScope(req.authUser!.uid, String(orgId));
+      if (!callerScope || (!callerScope.isAdmin && callerScope.member.id !== String(employeeId))) {
+        res.status(403).json({ error: 'Not authorized to verify geofence for this employee.' });
+        return;
+      }
+      authoritativeAssignedIds = callerScope.member.workspaceIds ?? [];
+      const wsSnap = await adminDb.doc(`orgs/${String(orgId)}/workspaces/${String(workspaceId)}`).get();
+      if (!wsSnap.exists) {
+        res.status(404).json({ error: 'Workspace not found.' });
+        return;
+      }
+      const wsData = wsSnap.data() as { geofences?: GeofenceZone[] };
+      authoritativeZones = Array.isArray(wsData.geofences) ? wsData.geofences : [];
+    } else if (!Array.isArray(assignedWorkspaceIds) || !Array.isArray(zones)) {
       res.status(400).json({ error: 'Missing required geofence verification parameters.' });
       return;
     }
@@ -308,8 +367,8 @@ export function createApiApp() {
       orgId,
       employeeId,
       workspaceId,
-      assignedWorkspaceIds,
-      zones,
+      assignedWorkspaceIds: authoritativeAssignedIds,
+      zones: authoritativeZones,
       observation: {
         lat: Number(lat),
         lng: Number(lng),
@@ -340,6 +399,91 @@ export function createApiApp() {
     });
   });
 
+  // 1b. Server-Authoritative Productivity Ping Response (Prevents client-side ping tampering)
+  app.post('/api/attendance/answer-ping', requireFirebaseAuth, async (req: AuthedRequest, res) => {
+    const { orgId, sessionId, pingId, note } = req.body ?? {};
+    if (!orgId || !sessionId || !pingId) {
+      res.status(400).json({ ok: false, error: 'Missing orgId, sessionId, or pingId.' });
+      return;
+    }
+    const adminDb = getAdminFirestore();
+    if (!adminDb) {
+      res.status(503).json({ ok: false, error: 'Server database unavailable.' });
+      return;
+    }
+    const callerScope = await verifyOrgMemberScope(req.authUser!.uid, String(orgId));
+    if (!callerScope) {
+      res.status(403).json({ ok: false, error: 'Unauthorized organization access.' });
+      return;
+    }
+    const sessRef = adminDb.doc(`orgs/${String(orgId)}/attendanceSessions/${String(sessionId)}`);
+    const sessSnap = await sessRef.get();
+    if (!sessSnap.exists) {
+      res.status(404).json({ ok: false, error: 'Attendance session not found.' });
+      return;
+    }
+    const sess = sessSnap.data() as {
+      employeeId?: string;
+      workspaceId?: string;
+      status?: string;
+      productivityPings?: Array<{
+        id: string;
+        sentAt: string;
+        expiresAt: string;
+        sentBy: string;
+        status: 'pending' | 'answered' | 'missed';
+        answeredAt?: string;
+        note?: string;
+      }>;
+    };
+    if (sess.employeeId !== callerScope.member.id) {
+      res.status(403).json({ ok: false, error: 'Cannot answer another employee’s productivity ping.' });
+      return;
+    }
+    const pings = Array.isArray(sess.productivityPings) ? sess.productivityPings : [];
+    const target = pings.find((p) => p.id === String(pingId));
+    if (!target || target.status !== 'pending') {
+      res.status(409).json({ ok: false, error: 'Productivity ping is no longer pending.' });
+      return;
+    }
+    const now = Date.now();
+    const expired = new Date(target.expiresAt).getTime() < now;
+    const nextStatus = expired ? ('missed' as const) : ('answered' as const);
+    const cleanNote = typeof note === 'string' ? note.trim().slice(0, 200) : '';
+    const updatedPings = pings.map((p) =>
+      p.id === String(pingId)
+        ? {
+            ...p,
+            status: nextStatus,
+            answeredAt: new Date(now).toISOString(),
+            ...(cleanNote ? { note: cleanNote } : {}),
+          }
+        : p,
+    );
+    const { FieldValue } = await import('firebase-admin/firestore');
+    await sessRef.update({
+      productivityPings: updatedPings,
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+    const eventId = `att_${crypto.randomBytes(6).toString('hex')}`;
+    await adminDb.doc(`orgs/${String(orgId)}/attendanceEvents/${eventId}`).set({
+      orgId: String(orgId),
+      sessionId: String(sessionId),
+      employeeId: callerScope.member.id,
+      workspaceId: sess.workspaceId || 'remote',
+      eventType: 'productivity_ping_answered',
+      actorMemberId: callerScope.member.id,
+      reason: expired ? 'Responded after 5-min window (marked missed)' : cleanNote || 'Confirmed active on shift',
+      serverTimestampIso: new Date(now).toISOString(),
+      createdAt: FieldValue.serverTimestamp(),
+    });
+    if (expired) {
+      res.status(410).json({ ok: false, error: '5-minute window expired — flagged for manager review.' });
+      return;
+    }
+    res.json({ ok: true, status: nextStatus });
+  });
+
   // 2. Create Pending ManagerKey Challenge (Phase 3)
   app.post('/api/managerkey/challenge', requireFirebaseAuth, async (req: AuthedRequest, res) => {
     const {
@@ -357,6 +501,14 @@ export function createApiApp() {
     if (!orgId || !employeeId || !workspaceId || !primaryManagerId || !attestationToken || !idempotencyKey) {
       res.status(400).json({ error: 'Missing required ManagerKey challenge fields.' });
       return;
+    }
+
+    if (getAdminFirestore()) {
+      const callerScope = await verifyOrgMemberScope(req.authUser!.uid, String(orgId));
+      if (!callerScope || (!callerScope.isAdmin && callerScope.member.id !== String(employeeId))) {
+        res.status(403).json({ error: 'Not authorized to create a ManagerKey challenge for this employee.' });
+        return;
+      }
     }
 
     const result = await sharedManagerKeyVault.createChallengePersisted({
@@ -452,6 +604,14 @@ export function createApiApp() {
       return;
     }
 
+    if (getAdminFirestore()) {
+      const callerScope = await verifyOrgMemberScope(req.authUser!.uid, String(orgId));
+      if (!callerScope || (!callerScope.isAdmin && callerScope.member.id !== String(employeeId))) {
+        res.status(403).json({ error: 'Not authorized to verify PIN for this employee.' });
+        return;
+      }
+    }
+
     const result = await sharedManagerKeyVault.verifyEmployeePinPersisted({
       challengeId: String(challengeId),
       orgId: String(orgId),
@@ -495,8 +655,9 @@ export function createApiApp() {
       res.status(400).json({ valid: false, error: 'Token and expected hash required.' });
       return;
     }
-    const actualHash = sharedManagerKeyVault.hashInviteToken(String(rawToken));
-    const valid = actualHash === String(expectedHash);
+    const actualBuf = Buffer.from(sharedManagerKeyVault.hashInviteToken(String(rawToken)), 'utf8');
+    const expectedBuf = Buffer.from(String(expectedHash), 'utf8');
+    const valid = actualBuf.length === expectedBuf.length && crypto.timingSafeEqual(actualBuf, expectedBuf);
     res.json({ valid });
   });
 
@@ -632,10 +793,14 @@ export function createApiApp() {
   // 7. Crew Copilot AI — Ask Crew (Fixed Allowlist of Intents + Injection Guard)
   app.post('/api/ai/ask-crew', requireFirebaseAuth, async (req: AuthedRequest, res) => {
     const { question, evidence: clientEvidence, orgId } = req.body ?? {};
+    const effectiveOrgId =
+      (typeof orgId === 'string' && orgId.trim()) ||
+      (req as AuthedRequest & { resolvedOrgId?: string }).resolvedOrgId ||
+      '';
     let evidence = clientEvidence;
-    if (orgId && getAdminFirestore()) {
+    if (effectiveOrgId && getAdminFirestore()) {
       try {
-        const scoped = await fetchScopedAiEvidence(req.authUser!.uid, String(orgId));
+        const scoped = await fetchScopedAiEvidence(req.authUser!.uid, effectiveOrgId);
         if (scoped) {
           evidence = scoped;
         }
