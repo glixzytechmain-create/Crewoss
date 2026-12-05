@@ -117,9 +117,9 @@ export function AuthPortal() {
         </Link>
       </header>
 
-      <main className="flex-1 w-full max-w-[1160px] mx-auto px-6 py-10 grid grid-cols-1 lg:grid-cols-12 gap-10 items-start">
+      <main className="flex-1 w-full max-w-[1160px] mx-auto px-4 py-8 grid grid-cols-1 lg:grid-cols-12 gap-10 items-start sm:px-6 sm:py-10">
         {/* Left Editorial Column */}
-        <div className="lg:col-span-5 space-y-6">
+        <div className="order-2 space-y-6 lg:order-1 lg:col-span-5">
           <span className="mono-label text-orange">Production Access · Zero Mock Data</span>
           <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight leading-[1.06] text-ink">
             Sign in with your 8-Digit Workspace ID or Admin Account.
@@ -160,7 +160,7 @@ export function AuthPortal() {
         </div>
 
         {/* Right Auth Docket */}
-        <div className="lg:col-span-7 docket p-6 sm:p-8 space-y-6">
+        <div className="order-1 docket space-y-6 p-5 sm:p-8 lg:order-2 lg:col-span-7">
           {pendingInviteFromUrl && (
             <div className="border border-orange/40 bg-orange/5 px-4 py-3 text-xs text-ink">
               <div className="font-mono uppercase tracking-[0.08em] text-orange font-semibold">
@@ -177,21 +177,21 @@ export function AuthPortal() {
             <button
               type="button"
               onClick={() => setDoor('workspace')}
-              className={`py-2.5 px-3 text-xs font-mono uppercase tracking-[0.08em] rounded-[var(--radius-sharp)] transition-colors flex items-center justify-center gap-2 ${
+              className={`min-h-[44px] whitespace-nowrap px-2 py-2.5 text-[10px] font-mono uppercase tracking-[0.06em] rounded-[var(--radius-sharp)] transition-colors flex items-center justify-center gap-1.5 sm:px-3 sm:text-xs sm:tracking-[0.08em] sm:gap-2 ${
                 door === 'workspace' ? 'bg-ink text-paper font-bold' : 'text-muted hover:text-ink'
               }`}
             >
-              <KeyRound className="w-3.5 h-3.5" />
+              <KeyRound className="hidden w-3.5 h-3.5 sm:block" />
               Workspace Login
             </button>
             <button
               type="button"
               onClick={() => setDoor('admin')}
-              className={`py-2.5 px-3 text-xs font-mono uppercase tracking-[0.08em] rounded-[var(--radius-sharp)] transition-colors flex items-center justify-center gap-2 ${
+              className={`min-h-[44px] whitespace-nowrap px-2 py-2.5 text-[10px] font-mono uppercase tracking-[0.06em] rounded-[var(--radius-sharp)] transition-colors flex items-center justify-center gap-1.5 sm:px-3 sm:text-xs sm:tracking-[0.08em] sm:gap-2 ${
                 door === 'admin' ? 'bg-ink text-paper font-bold' : 'text-muted hover:text-ink'
               }`}
             >
-              <Building2 className="w-3.5 h-3.5" />
+              <Building2 className="hidden w-3.5 h-3.5 sm:block" />
               Admin Portal
             </button>
           </div>
@@ -305,8 +305,8 @@ export function AuthPortal() {
                 transition={{ duration: 0.16 }}
                 className="space-y-5"
               >
-                <div className="flex items-center justify-between gap-2">
-                  <div>
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                  <div className="min-w-0">
                     <h2 className="font-display text-lg font-bold text-ink">
                       {adminMode === 'login' ? 'Organization Admin Sign In' : 'Register Organization Admin'}
                     </h2>
@@ -320,7 +320,7 @@ export function AuthPortal() {
                       setAdminMode((m) => (m === 'login' ? 'signup' : 'login'));
                       setAdminError(null);
                     }}
-                    className="font-mono text-[11px] uppercase tracking-[0.08em] text-orange hover:underline shrink-0"
+                    className="self-start font-mono text-[11px] uppercase tracking-[0.08em] text-orange hover:underline shrink-0 sm:self-auto"
                   >
                     {adminMode === 'login' ? 'New Admin? Sign up' : 'Have account? Sign in'}
                   </button>
