@@ -1440,11 +1440,11 @@ export default function AdminPeople() {
         <div className="overflow-x-auto">
           <table className="w-full text-left text-[13px]">
             <thead>
-              <tr className="border-b border-rule font-mono text-[11px] uppercase text-muted">
+              <tr className="whitespace-nowrap border-b border-rule font-mono text-[11px] uppercase text-muted">
                 <th className="py-2 pr-3">Name</th>
-                <th className="py-2 pr-3">Role</th>
-                <th className="py-2 pr-3">Sites</th>
-                <th className="py-2 pr-3">Perks</th>
+                <th className="hidden py-2 pr-3 lg:table-cell">Role</th>
+                <th className="hidden py-2 pr-3 lg:table-cell">Sites</th>
+                <th className="hidden py-2 pr-3 lg:table-cell">Perks</th>
                 <th className="py-2 pr-3">Status</th>
                 <th className="py-2 text-right">Manage</th>
               </tr>
@@ -1457,14 +1457,14 @@ export default function AdminPeople() {
                 return (
                   <tr key={m.id}>
                     <td className="py-2.5 pr-3 font-medium text-ink">{m.displayName}</td>
-                    <td className="py-2.5 pr-3 capitalize text-ink-2">
+                    <td className="hidden py-2.5 pr-3 capitalize text-ink-2 lg:table-cell">
                       {m.role} · {m.title}
                     </td>
-                    <td className="py-2.5 pr-3 text-muted">
+                    <td className="hidden py-2.5 pr-3 text-muted lg:table-cell">
                       {site?.name ?? '—'}
                       {m.workspaceIds.length > 1 ? ` +${m.workspaceIds.length - 1}` : ''}
                     </td>
-                    <td className="py-2.5 pr-3 font-mono text-[11px] text-muted">
+                    <td className="hidden py-2.5 pr-3 font-mono text-[11px] text-muted lg:table-cell">
                       {isPerBranch
                         ? `Per-branch (${Object.keys(m.branchPermissions ?? {}).length})`
                         : `${m.permissions.length} perk${m.permissions.length === 1 ? '' : 's'}${

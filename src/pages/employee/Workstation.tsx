@@ -152,25 +152,25 @@ export default function EmployeeWorkstation() {
         <SectionCard title="Active site perimeter" eyebrow="Geofence">
           {activeWorkspace ? (
             <div className="space-y-3 text-[14px]">
-              <div className="flex items-center justify-between border-b border-rule pb-2">
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-rule pb-2">
                 <span className="text-muted">Address</span>
-                <span className="font-medium text-ink">{activeWorkspace.address || '—'}</span>
+                <span className="break-words text-right font-medium text-ink">{activeWorkspace.address || '—'}</span>
               </div>
-              <div className="flex items-center justify-between border-b border-rule pb-2">
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-rule pb-2">
                 <span className="text-muted">Geofence radius</span>
                 <Tag tone="green">
                   <MapPin className="size-3" /> {primaryZone ? `${primaryZone.radiusMeters}m` : 'Not set'}
                 </Tag>
               </div>
-              <div className="flex items-center justify-between border-b border-rule pb-2">
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-rule pb-2">
                 <span className="text-muted">Coordinates</span>
-                <span className="font-mono text-[12px] text-ink">
+                <span className="break-words text-right font-mono text-[12px] text-ink">
                   {primaryZone ? `${primaryZone.centerLat.toFixed(4)}, ${primaryZone.centerLng.toFixed(4)}` : '—'}
                 </span>
               </div>
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                 <span className="text-muted">Operating hours</span>
-                <span className="font-mono text-[12px] text-ink">{activeWorkspace.operatingHours || 'Standard'}</span>
+                <span className="break-words text-right font-mono text-[12px] text-ink">{activeWorkspace.operatingHours || 'Standard'}</span>
               </div>
               {mapWorkspace && mapWorkspace.geofences.length > 0 && (
                 <div className="mt-2 space-y-1.5">
@@ -202,9 +202,9 @@ export default function EmployeeWorkstation() {
                 </p>
               </div>
             </div>
-            <div className="flex items-center justify-between border-b border-rule pb-2">
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-rule pb-2">
               <span className="text-muted">Site Supervisor</span>
-              <span className="font-medium text-ink">
+              <span className="break-words text-right font-medium text-ink">
                 {supervisor ? `${supervisor.displayName}${supervisor.whatsappPhone ? ` · ${supervisor.whatsappPhone}` : ''}` : 'Unassigned'}
               </span>
             </div>

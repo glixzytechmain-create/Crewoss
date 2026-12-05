@@ -77,21 +77,21 @@ export default function AdminAnalytics() {
         />
       </div>
 
-      <SectionCard title="Workspace Readiness Scorecard" eyebrow="Beyond PRD · Live SLA & compliance">
+      <SectionCard title="Site readiness" eyebrow="SLA & compliance">
         {workspaceScorecard.length === 0 ? (
-          <p className="py-6 text-center text-[13px] text-muted">No workspaces configured yet.</p>
+          <p className="py-6 text-center text-[13px] text-muted">No sites yet.</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-left text-[12px]">
               <thead>
-                <tr className="border-b border-rule font-mono text-[10px] uppercase tracking-[0.08em] text-muted">
+                <tr className="whitespace-nowrap border-b border-rule font-mono text-[10px] uppercase tracking-[0.08em] text-muted">
                   <th className="py-2 pr-3">Workspace</th>
                   <th className="py-2 px-3">Status</th>
-                  <th className="py-2 px-3">Crew</th>
-                  <th className="py-2 px-3">ManagerKey %</th>
-                  <th className="py-2 px-3">Task SLA %</th>
-                  <th className="py-2 px-3">Handover Ack %</th>
-                  <th className="py-2 px-3">Verified Skills</th>
+                  <th className="hidden py-2 px-3 sm:table-cell">Crew</th>
+                  <th className="hidden py-2 px-3 md:table-cell">ManagerKey %</th>
+                  <th className="hidden py-2 px-3 md:table-cell">Task SLA %</th>
+                  <th className="hidden py-2 px-3 lg:table-cell">Handover Ack %</th>
+                  <th className="hidden py-2 px-3 lg:table-cell">Verified Skills</th>
                   <th className="py-2 pl-3 text-right">Readiness</th>
                 </tr>
               </thead>
@@ -106,11 +106,11 @@ export default function AdminAnalytics() {
                         {row.status}
                       </Tag>
                     </td>
-                    <td className="py-2.5 px-3 font-mono">{row.crewCount}</td>
-                    <td className="py-2.5 px-3 font-mono">{row.mkPct}%</td>
-                    <td className="py-2.5 px-3 font-mono">{row.taskPct}%</td>
-                    <td className="py-2.5 px-3 font-mono">{row.hoPct}%</td>
-                    <td className="py-2.5 px-3 font-mono">{row.verifiedSkills}</td>
+                    <td className="hidden py-2.5 px-3 font-mono sm:table-cell">{row.crewCount}</td>
+                    <td className="hidden py-2.5 px-3 font-mono md:table-cell">{row.mkPct}%</td>
+                    <td className="hidden py-2.5 px-3 font-mono md:table-cell">{row.taskPct}%</td>
+                    <td className="hidden py-2.5 px-3 font-mono lg:table-cell">{row.hoPct}%</td>
+                    <td className="hidden py-2.5 px-3 font-mono lg:table-cell">{row.verifiedSkills}</td>
                     <td className="py-2.5 pl-3 text-right">
                       <Tag tone={row.readiness >= 85 ? 'green' : row.readiness >= 60 ? 'amber' : 'red'}>
                         {row.readiness}%

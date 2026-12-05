@@ -126,12 +126,12 @@ export function GeofenceMapView({
 
   return (
     <div className="border border-rule bg-paper overflow-hidden">
-      <div className="px-3 py-2 border-b border-rule bg-paper-2 flex items-center justify-between gap-4">
-        <div className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.06em] text-ink-2">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-0.5 border-b border-rule bg-paper-2 px-3 py-2">
+        <div className="flex min-w-0 items-center gap-2 font-mono text-[10px] uppercase tracking-[0.06em] text-ink-2">
           <Compass className="w-3.5 h-3.5 text-orange shrink-0" />
           <span className="truncate">{workspaceName} · Geofence Perimeter</span>
         </div>
-        <span className="text-[11px] font-mono text-muted whitespace-nowrap shrink-0">
+        <span className="shrink-0 whitespace-nowrap font-mono text-[11px] text-muted">
           {center.lat.toFixed(4)}, {center.lng.toFixed(4)}
         </span>
       </div>

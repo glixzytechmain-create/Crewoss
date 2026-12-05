@@ -311,7 +311,7 @@ export default function Shell({ surface }: { surface: Surface }) {
         </div>
 
         <main id="main-content" className="flex-1 overflow-y-auto overflow-x-hidden px-4 py-5 pb-24 sm:px-6 md:px-8 md:py-7 md:pb-8">
-          <div className="mx-auto flex min-h-full w-full max-w-[1280px] flex-col justify-between 2xl:max-w-[1520px]">
+          <div className="mx-auto flex min-h-full w-full min-w-0 max-w-[1280px] flex-col justify-between 2xl:max-w-[1520px]">
             {!isOnline && (
               <div
                 role="status"
@@ -378,6 +378,7 @@ export default function Shell({ surface }: { surface: Surface }) {
             <AnimatePresence mode="wait">
               <motion.div
                 key={loc.pathname}
+                className="min-w-0"
                 initial={{ opacity: 0, y: 4 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0 }}

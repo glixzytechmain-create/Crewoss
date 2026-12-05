@@ -66,7 +66,7 @@ export default function AdminOrg() {
   if (!org || !actingMember) return null
 
   return (
-    <div className="space-y-5">
+    <div className="min-w-0 space-y-5">
       <PageHeader
         eyebrow="Admin"
         title="Organization"
@@ -79,17 +79,17 @@ export default function AdminOrg() {
       />
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat label="Sites" value={String(workspaces.length)} sub="Configured workspaces" />
+        <Stat label="Sites" value={String(workspaces.length)} sub="Configured sites" />
         <Stat label="People" value={String(members.length)} sub="Active roster" tone="green" />
-        <Stat label="Departments" value={String(departments.length)} sub="Smart Funnel rooms" />
+        <Stat label="Departments" value={String(departments.length)} sub="Departments" />
         <Stat label="Audit events" value={String(auditLogs.length)} sub="Immutable ledger" />
       </div>
 
       <div className="grid gap-5 lg:grid-cols-[1.25fr_0.9fr]">
-        <div className="space-y-5">
+        <div className="min-w-0 space-y-5">
           <SectionCard title="Sites" bodyClassName="divide-y divide-rule">
             {workspaces.length === 0 ? (
-              <p className="p-4 text-[13px] text-muted">No workspaces created yet.</p>
+              <p className="p-4 text-[13px] text-muted">No sites yet.</p>
             ) : (
               workspaces.map((w) => {
                 const crewCount = members.filter((m) => m.workspaceIds.includes(w.id)).length
@@ -114,7 +114,7 @@ export default function AdminOrg() {
             )}
           </SectionCard>
 
-          <SectionCard title="Departments" eyebrow="Smart Funnel & hierarchy" bodyClassName="p-4 space-y-4">
+          <SectionCard title="Departments" eyebrow="Hierarchy" bodyClassName="p-4 space-y-4">
             <form onSubmit={(e) => void handleCreateDept(e)} className="flex flex-wrap gap-2">
               <input
                 type="text"
@@ -152,7 +152,7 @@ export default function AdminOrg() {
                     <div>
                       <div className="text-[13px] font-medium text-ink">{d.name}</div>
                       <div className="font-mono text-[10px] text-muted">
-                        {workspaceMap.get(d.workspaceId)?.name ?? 'Workspace'}
+                        {workspaceMap.get(d.workspaceId)?.name ?? 'Site'}
                       </div>
                     </div>
                     <button
@@ -185,7 +185,7 @@ export default function AdminOrg() {
           </SectionCard>
         </div>
 
-        <div className="space-y-5">
+        <div className="min-w-0 space-y-5">
           <SectionCard title="Policies" bodyClassName="divide-y divide-rule">
             {[
               ['ManagerKey expiry', '60 seconds'],

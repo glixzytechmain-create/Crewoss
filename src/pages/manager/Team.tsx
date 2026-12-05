@@ -182,6 +182,7 @@ export default function Team() {
         <SectionCard
           title={`Crew · ${siteFilter === 'all' ? 'All sites' : workspaceMap.get(siteFilter)?.name ?? 'Site'}`}
           bodyClassName="overflow-x-auto"
+          action={<span className="mono-label text-muted sm:hidden">Swipe →</span>}
         >
         <table className="w-full min-w-[620px] text-left">
           <thead>
@@ -195,7 +196,7 @@ export default function Team() {
                 'In / check-ins',
                 ...(canManageAttendanceAccess || canVerifyOrPing ? ['Actions'] : []),
               ].map((h) => (
-                <th key={h} className="px-3 py-2 font-mono text-[9px] uppercase tracking-[0.1em] text-muted">
+                <th key={h} className="whitespace-nowrap px-3 py-2 font-mono text-[9px] uppercase tracking-[0.1em] text-muted">
                   {h}
                 </th>
               ))}

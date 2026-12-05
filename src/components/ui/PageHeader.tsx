@@ -21,8 +21,8 @@ export function PageHeader({
           <span className="size-1.5 bg-orange" />
           <span className="mono-label !text-ink">{eyebrow}</span>
         </div>
-        <h1 className="mt-1.5 font-display text-2xl font-extrabold tracking-[-0.03em] md:text-[28px]">{title}</h1>
-        {meta && <div className="mt-1 text-[12px] text-muted">{meta}</div>}
+        <h1 className="mt-1.5 break-words font-display text-2xl font-extrabold tracking-[-0.03em] md:text-[28px]">{title}</h1>
+        {meta && <div className="mt-1 break-words text-[12px] text-muted">{meta}</div>}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
     </div>
@@ -51,7 +51,7 @@ export function Stat({
   }[tone]
 
   return (
-    <div className={cn('border border-rule bg-white p-4', className)}>
+    <div className={cn('min-w-0 border border-rule bg-white p-4', className)}>
       <div className="mono-label !text-[9px]">{label}</div>
       <div className={cn('mt-2 font-display text-2xl font-extrabold leading-none tracking-[-0.03em] sm:text-[30px]', toneClass)}>
         {value}
@@ -79,11 +79,11 @@ export function SectionCard({
   bodyClassName?: string
 }) {
   return (
-    <section className={cn('border border-rule bg-white', className)}>
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-rule px-4 py-2.5">
-        <div className="flex items-center gap-2">
-          {eyebrow && <span className="mono-label text-muted">{eyebrow} ·</span>}
-          <span className="mono-label shrink-0 !text-ink">{title}</span>
+    <section className={cn('min-w-0 border border-rule bg-white', className)}>
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-rule px-4 py-2.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+          {eyebrow && <span className="mono-label text-muted">{eyebrow}</span>}
+          <span className="mono-label min-w-0 break-words !text-ink">{title}</span>
         </div>
         {actions ?? action}
       </div>
