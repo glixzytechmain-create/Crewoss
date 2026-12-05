@@ -281,8 +281,8 @@ export function ManagerKeyInboxPanel() {
                     </div>
                     <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
                       <div
-                        className="h-full bg-gradient-to-r from-teal-400 to-sky-400 transition-all duration-1000 ease-linear"
-                        style={{ width: `${Math.min(100, Math.max(0, (remainingSec / 60) * 100))}%` }}
+                        className="h-full w-full origin-left bg-gradient-to-r from-teal-400 to-sky-400 transition-transform duration-1000 ease-linear"
+                        style={{ transform: `scaleX(${Math.min(1, Math.max(0, remainingSec / 60))})` }}
                       />
                     </div>
                     <p className="text-[11px] text-slate-400 leading-relaxed">

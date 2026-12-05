@@ -159,7 +159,7 @@ export default function Shell({ surface }: { surface: Surface }) {
                 onClick={() => setNotifOpen((v) => !v)}
                 title="Notifications"
                 aria-label="Notifications"
-                className="relative p-1.5 text-muted hover:text-ink"
+                className="relative inline-flex size-11 items-center justify-center text-muted hover:text-ink"
               >
                 <Bell className="size-4" />
                 {unreadCount > 0 && (
@@ -173,7 +173,7 @@ export default function Shell({ surface }: { surface: Surface }) {
                 onClick={logout}
                 title="Sign out"
                 aria-label="Sign out"
-                className="p-1.5 text-muted hover:text-ink"
+                className="inline-flex size-11 items-center justify-center text-muted hover:text-ink"
               >
                 <LogOut className="size-4" />
               </button>
@@ -441,7 +441,7 @@ export default function Shell({ surface }: { surface: Surface }) {
                 <button
                   type="button"
                   onClick={() => setMoreOpen(false)}
-                  className="p-1 text-muted hover:text-ink"
+                  className="inline-flex size-11 items-center justify-center text-muted hover:text-ink"
                   aria-label="Close menu"
                 >
                   <X className="size-4" />

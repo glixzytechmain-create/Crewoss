@@ -52,7 +52,7 @@ export default function DemoTour() {
     <div
       role="dialog"
       aria-label="Guided demo tour"
-      className="fixed bottom-20 right-4 z-50 w-[min(360px,calc(100vw-2rem))] border border-ink bg-paper p-4 shadow-lg md:bottom-6 md:right-6"
+      className="fixed bottom-20 right-4 z-50 w-[min(360px,calc(100%-2rem))] border border-ink bg-paper p-4 shadow-lg md:bottom-6 md:right-6"
     >
       <div className="flex items-start justify-between gap-2">
         <span className="mono-label text-orange-2">
@@ -61,7 +61,7 @@ export default function DemoTour() {
         <button
           type="button"
           onClick={() => setTour(false, 0)}
-          className="p-1 text-muted hover:text-ink"
+          className="inline-flex size-11 items-center justify-center -mr-2 -mt-1 text-muted hover:text-ink"
           aria-label="Close tour"
         >
           <X className="size-4" />

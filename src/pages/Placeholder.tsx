@@ -294,7 +294,7 @@ export default function Placeholder({ title, eyebrow = 'Surface' }: { title: str
                 <div key={n} className="flex items-center justify-between px-4 py-3">
                   <span className="text-[13px]">{n}</span>
                   <span className={cn('relative h-5 w-9 rounded-full transition-colors', i === 2 ? 'bg-paper-3' : 'bg-green')}>
-                    <span className={cn('absolute top-0.5 size-4 rounded-full bg-white shadow-sm transition-all', i === 2 ? 'left-0.5' : 'left-[18px]')} />
+                    <span className={cn('absolute left-0.5 top-0.5 size-4 rounded-full bg-white shadow-sm transition-transform', i === 2 ? '' : 'translate-x-4')} />
                   </span>
                 </div>
               ))}

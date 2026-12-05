@@ -198,10 +198,10 @@ export default function ManagerKeyPage() {
                   </div>
                 </div>
 
-                <div className="mt-4 h-1 w-full bg-paper-3">
+                <div className="mt-4 h-1 w-full overflow-hidden bg-paper-3">
                   <div
-                    className={cn('h-1 transition-[width] duration-1000 ease-linear', expired ? 'bg-red' : 'bg-orange')}
-                    style={{ width: `${pct}%` }}
+                    className={cn('h-1 w-full origin-left transition-transform duration-1000 ease-linear', expired ? 'bg-red' : 'bg-orange')}
+                    style={{ transform: `scaleX(${Math.min(1, Math.max(0, pct / 100))})` }}
                   />
                 </div>
 

@@ -463,7 +463,7 @@ function Surfaces() {
                   <Icon className="size-4 text-orange" />
                   <span className="font-display text-sm font-bold">{label}</span>
                 </span>
-                <ArrowUpRight className="size-4 text-muted transition-all group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-ink" />
+                <ArrowUpRight className="size-4 text-muted transition group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-ink" />
               </div>
               <div className="mt-4 border border-rule bg-white p-3">{ui}</div>
               <p className="mt-4 flex-1 text-[13px] leading-relaxed text-muted">{desc}</p>
