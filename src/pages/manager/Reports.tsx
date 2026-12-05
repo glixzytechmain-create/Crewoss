@@ -117,7 +117,7 @@ export default function ManagerReports() {
     ).length
     const pendingCorrections = scopedEvents.filter((e) => e.eventType === 'correction_requested').length
     setDisputeSummary(
-      `Payroll Dispute Audit (${today} · rounding: ${roundingPolicy}): ${verifiedCount} ManagerKey-verified session(s) on record. ${deniedCount} denied attempt(s) excluded from payable hours; ${pendingCorrections} missed-punch correction(s) pending review.`,
+      `${verifiedCount} sessions verified with a manager code. ${deniedCount} denied attempts excluded from pay. ${pendingCorrections} corrections pending review. (${today} · rounding: ${roundingPolicy})`,
     )
   }
 
@@ -125,8 +125,8 @@ export default function ManagerReports() {
     <div className="space-y-5">
       <PageHeader
         eyebrow="Manager"
-        title="Reports & Payroll"
-        meta={`${scopedSessions.length} session(s) · rounding: ${roundingPolicy} · audit-backed exports`}
+        title="Reports"
+        meta={`${scopedSessions.length} sessions · rounding: ${roundingPolicy}`}
         actions={
           <div className="flex flex-wrap gap-2">
             <button
@@ -135,7 +135,7 @@ export default function ManagerReports() {
               className="flex min-h-[40px] items-center gap-1.5 border border-rule bg-white px-3 py-1.5 font-mono text-[11px] uppercase tracking-[0.08em] text-ink hover:bg-paper-2"
             >
               <FileText className="size-3.5" />
-              Dispute Summary
+              Dispute summary
             </button>
             <button
               type="button"
@@ -151,14 +151,14 @@ export default function ManagerReports() {
 
       {disputeSummary && (
         <div className="border border-orange bg-orange/10 p-4 text-[13px] text-ink">
-          <div className="mono-label mb-1 text-orange-2">One-click Payroll Dispute Summary</div>
+          <div className="mono-label mb-1 text-orange-2">Payroll dispute summary</div>
           <p>{disputeSummary}</p>
         </div>
       )}
 
-      <SectionCard title="Active crew vs scheduled today" eyebrow="Coverage chart">
+      <SectionCard title="On shift vs scheduled">
         {chartData.length === 0 ? (
-          <p className="py-8 text-center text-[13px] text-muted">No workspaces configured yet.</p>
+          <p className="py-8 text-center text-[13px] text-muted">No sites yet.</p>
         ) : (
           <div className="h-64 w-full">
             <ResponsiveContainer width="100%" height="100%">

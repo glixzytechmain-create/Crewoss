@@ -69,18 +69,18 @@ export default function EmployeeSchedule() {
     <div className="space-y-5">
       <PageHeader
         eyebrow="Employee"
-        title="Schedule & Roster"
+        title="Schedule"
         meta={`${weekDays[0].dateLabel} – ${weekDays[6].dateLabel}`}
       />
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat label="Shifts this week" value={String(weekShifts.length)} sub="Assigned" tone="green" />
-        <Stat label="Scheduled hours" value={`${totalWeekHours.toFixed(1)}h`} sub="Net of breaks" tone="orange" />
-        <Stat label="Break total" value={`${totalBreakMins}m`} sub="Unpaid breaks" />
+        <Stat label="Scheduled hours" value={`${totalWeekHours.toFixed(1)}h`} sub="After breaks" tone="orange" />
+        <Stat label="Break total" value={`${totalBreakMins}m`} sub="Unpaid" />
         <Stat label="Upcoming" value={String(upcomingShifts.length)} sub="From today" />
       </div>
 
-      <SectionCard title="This week" eyebrow="7-day roster">
+      <SectionCard title="This week" eyebrow="7 days">
         <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-7">
           {weekDays.map((day) => {
             const dayShifts = weekShifts.filter((s) => s.date === day.iso)
@@ -130,7 +130,7 @@ export default function EmployeeSchedule() {
         </div>
       </SectionCard>
 
-      <SectionCard title="Upcoming" eyebrow="Published shifts">
+      <SectionCard title="Upcoming shifts">
         {upcomingShifts.length === 0 ? (
           <p className="py-6 text-center text-[13px] text-muted">No upcoming shifts scheduled.</p>
         ) : (
@@ -167,7 +167,7 @@ export default function EmployeeSchedule() {
                           setBusySwapId(s.id)
                           const res = await offerShiftForSwap(s.id, 'pickup')
                           setBusySwapId(null)
-                          if (res.ok) toast.success('Shift offered on ShiftSwap Marketplace')
+                          if (res.ok) toast.success('Shift offered. Waiting for a coworker.')
                           else toast.error(res.error || 'Could not offer shift')
                         }}
                         className="inline-flex items-center gap-1 border border-rule-2 bg-white px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.06em] text-ink hover:border-ink"
@@ -195,7 +195,7 @@ export default function EmployeeSchedule() {
         )}
       </SectionCard>
 
-      <SectionCard title="ShiftSwap Marketplace" eyebrow="Open crew offers">
+      <SectionCard title="Open shift swaps">
         {shiftSwaps.filter(
           (sw) =>
             sw.status === 'open' &&
@@ -203,7 +203,7 @@ export default function EmployeeSchedule() {
             actingMember.workspaceIds.includes(sw.workspaceId),
         ).length === 0 ? (
           <p className="py-6 text-center text-[13px] text-muted">
-            No open shift swap offers in your workspaces right now.
+            No open swaps at your sites.
           </p>
         ) : (
           <ul className="divide-y divide-rule">
@@ -233,12 +233,12 @@ export default function EmployeeSchedule() {
                         setBusySwapId(sw.id)
                         const res = await claimShiftSwap(sw.id)
                         setBusySwapId(null)
-                        if (res.ok) toast.success('Claim requested — awaiting manager approval')
+                        if (res.ok) toast.success('Requested. Waiting for manager approval.')
                         else toast.error(res.error || 'Cannot claim shift')
                       }}
                       className="inline-flex min-h-[36px] items-center gap-1.5 bg-ink px-3 font-mono text-[10px] uppercase tracking-[0.08em] text-paper hover:bg-orange disabled:opacity-50"
                     >
-                      Claim shift
+                      Claim
                     </button>
                   </li>
                 )

@@ -44,11 +44,11 @@ export default function AdminWorkspaces() {
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!name.trim() || !code.trim()) {
-      toast.error('Enter a workspace name and short code.')
+      toast.error('Enter a site name and short code.')
       return
     }
     if (location.lat === null || location.lng === null) {
-      toast.error('Drop a pin or search an address on the map for the geofence center.')
+      toast.error('Choose the site location on the map.')
       return
     }
 
@@ -65,7 +65,7 @@ export default function AdminWorkspaces() {
         ...(parentWorkspaceId ? { parentWorkspaceId } : {}),
       })
       if (res.ok) {
-        toast.success(`Workspace "${name.trim()}" created`, {
+        toast.success(`Site "${name.trim()}" created`, {
           description: res.workspaceCode8 ? `8-digit code: ${res.workspaceCode8}` : undefined,
         })
         setName('')
@@ -83,7 +83,7 @@ export default function AdminWorkspaces() {
     <div className="space-y-5">
       <PageHeader
         eyebrow="Admin"
-        title="Sites & Geofences"
+        title="Sites"
         meta={`${workspaces.length} active site${workspaces.length === 1 ? '' : 's'}`}
         actions={
           <button
@@ -91,20 +91,20 @@ export default function AdminWorkspaces() {
             onClick={() => setShowCreate((v) => !v)}
             className="inline-flex min-h-[38px] items-center gap-1.5 bg-ink px-3.5 font-mono text-[10px] uppercase tracking-[0.1em] text-paper hover:bg-orange"
           >
-            <Plus className="size-3.5" /> New workspace
+            <Plus className="size-3.5" /> New site
           </button>
         }
       />
 
       {showCreate && (
-        <SectionCard title="Create workspace & geofence" eyebrow="8-digit login code auto-generated">
+        <SectionCard title="New site" eyebrow="Login code is created automatically">
           <form onSubmit={(e) => void handleCreate(e)} className="space-y-4">
             <div className="grid gap-3 sm:grid-cols-4">
               <input
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="Site / branch name"
+                placeholder="Site name"
                 className="min-h-[40px] border border-rule bg-paper px-3 text-[13px] text-ink"
               />
               <input
@@ -120,7 +120,7 @@ export default function AdminWorkspaces() {
                 aria-label="Workspace or Branch of parent workspace"
                 className="min-h-[40px] border border-rule bg-paper px-3 text-[12px] text-ink"
               >
-                <option value="">Primary Workspace</option>
+                <option value="">Main site</option>
                 {workspaces
                   .filter((w) => !w.parentWorkspaceId)
                   .map((w) => (
@@ -145,7 +145,7 @@ export default function AdminWorkspaces() {
               disabled={saving}
               className="min-h-[42px] bg-ink px-5 font-mono text-[10px] uppercase tracking-[0.1em] text-paper hover:bg-orange disabled:opacity-50"
             >
-              {saving ? 'Creating…' : 'Create workspace'}
+              {saving ? 'Creating…' : 'Create site'}
             </button>
           </form>
         </SectionCard>
@@ -153,7 +153,7 @@ export default function AdminWorkspaces() {
 
       {editingWs && (
         <SectionCard
-          title={`Manage Workspace · ${editingWs.name}`}
+          title={`Edit site · ${editingWs.name}`}
           eyebrow={`Code: ${editingWs.code} · 8-Digit ID: ${editingWs.workspaceCode8}`}
           action={
             <button
@@ -169,7 +169,7 @@ export default function AdminWorkspaces() {
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <div>
                 <label className="mono-label mb-1 block" htmlFor="edit-ws-name">
-                  Site / branch name
+                  Site name
                 </label>
                 <input
                   id="edit-ws-name"
@@ -233,7 +233,7 @@ export default function AdminWorkspaces() {
               </div>
               <div>
                 <label className="mono-label mb-1 block" htmlFor="edit-ws-status">
-                  Workspace status
+                  Status
                 </label>
                 <select
                   id="edit-ws-status"
@@ -242,12 +242,12 @@ export default function AdminWorkspaces() {
                   className="min-h-[38px] w-full border border-rule bg-paper px-3 text-[12px] text-ink"
                 >
                   <option value="active">Active</option>
-                  <option value="inactive">Inactive (Disabled)</option>
+                  <option value="inactive">Inactive</option>
                 </select>
               </div>
               <div>
                 <label className="mono-label mb-1 block" htmlFor="edit-ws-ops">
-                  Operational status
+                  Condition
                 </label>
                 <select
                   id="edit-ws-ops"
@@ -271,7 +271,7 @@ export default function AdminWorkspaces() {
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
                 <label className="mono-label mb-1 block" htmlFor="edit-ws-emerg">
-                  Emergency protocol / info
+                  Emergency info
                 </label>
                 <input
                   id="edit-ws-emerg"
@@ -314,11 +314,11 @@ export default function AdminWorkspaces() {
                 disabled={savingEdit}
                 onClick={async () => {
                   if (!editingWs.name.trim() || !editingWs.code.trim()) {
-                    toast.error('Workspace name and short code are required.')
+                    toast.error('Site name and short code are required.')
                     return
                   }
                   if (editLocation.lat === null || editLocation.lng === null) {
-                    toast.error('Pin a valid location on the map.')
+                    toast.error('Choose the site location on the map.')
                     return
                   }
                   setSavingEdit(true)
@@ -356,7 +356,7 @@ export default function AdminWorkspaces() {
                 }}
                 className="min-h-[40px] bg-ink px-5 font-mono text-[10px] uppercase tracking-[0.08em] text-paper hover:bg-orange disabled:opacity-50"
               >
-                {savingEdit ? 'Saving…' : 'Save Workspace Changes'}
+                {savingEdit ? 'Saving…' : 'Save changes'}
               </button>
               <button
                 type="button"
@@ -402,13 +402,13 @@ export default function AdminWorkspaces() {
               <div className="space-y-2 text-[13px]">
                 <p className="text-muted">{ws.address || 'No address set'}</p>
                 <div className="flex items-center justify-between border-t border-rule pt-2">
-                  <span className="text-muted">Geofence</span>
+                  <span className="text-muted">Radius</span>
                   <Tag tone="green">
                     <MapPin className="size-3" /> {primaryZone ? `${primaryZone.radiusMeters}m` : 'Unset'}
                   </Tag>
                 </div>
                 <div className="flex items-center justify-between">
-                  <span className="text-muted">On-site / Assigned</span>
+                  <span className="text-muted">On site / assigned</span>
                   <span className="font-mono font-medium text-ink">
                     {onSite}/{assignedCount}
                   </span>

@@ -171,7 +171,7 @@ export default function Team() {
       />
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat label="Headcount" value={String(filteredMembers.length)} sub="Filtered crew" />
+        <Stat label="Headcount" value={String(filteredMembers.length)} />
         <Stat label="On shift" value={String(onShiftCount)} tone="green" />
         <Stat label="On break" value={String(onBreakCount)} tone="amber" />
         <Stat label="On leave" value={String(onLeaveCount)} />
@@ -189,10 +189,10 @@ export default function Team() {
               {[
                 'Name',
                 'Role',
-                'Eligible Sites & Window',
-                'Today Shift',
+                'Sites & hours',
+                "Today's shift",
                 'Status',
-                'In / Pings',
+                'In / check-ins',
                 ...(canManageAttendanceAccess || canVerifyOrPing ? ['Actions'] : []),
               ].map((h) => (
                 <th key={h} className="px-3 py-2 font-mono text-[9px] uppercase tracking-[0.1em] text-muted">
@@ -291,7 +291,7 @@ export default function Team() {
                               disabled={(sess.productivityPings?.length ?? 0) >= 3}
                               onClick={async () => {
                                 const res = await sendProductivityPing(sess.id)
-                                if (res.ok) toast.success(`Productivity ping sent to ${m.displayName} (5m window)`)
+                                if (res.ok) toast.success(`Productivity ping sent to ${m.displayName} (5 min)`)
                                 else toast.error(res.error || 'Could not send ping')
                               }}
                               className="inline-flex items-center gap-1 border border-orange/50 bg-orange/5 px-2 py-1 font-mono text-[9px] uppercase text-ink hover:bg-orange/15 disabled:opacity-40"
@@ -306,7 +306,7 @@ export default function Team() {
                                   'unpresent',
                                   'Flagged unpresent / rejected by manager',
                                 )
-                                if (res.ok) toast.success(`Marked ${m.displayName} unpresent / rejected`)
+                                if (res.ok) toast.success(`Marked ${m.displayName} as not present`)
                                 else toast.error(res.error || 'Could not reject attendance')
                               }}
                               className="inline-flex items-center gap-1 border border-red/40 bg-red/5 px-2 py-1 font-mono text-[9px] uppercase text-red hover:bg-red/10"
@@ -348,8 +348,8 @@ export default function Team() {
 
       {editingId && canManageAttendanceAccess && (
         <SectionCard
-          title={`Attendance & Branch Access · ${memberMap.get(editingId)?.displayName ?? ''}`}
-          eyebrow="Location & time window eligibility"
+          title={`Access · ${memberMap.get(editingId)?.displayName ?? ''}`}
+          eyebrow="Sites and hours"
           action={
             <button
               type="button"
@@ -363,7 +363,7 @@ export default function Team() {
         >
           <div className="space-y-4">
             <div>
-              <div className="mono-label mb-1.5">Eligible workspaces &amp; branches</div>
+              <div className="mono-label mb-1.5">Sites</div>
               <div className="flex flex-wrap gap-2">
                 {workspaces.map((ws) => {
                   const checked = editWsIds.includes(ws.id)
@@ -387,7 +387,7 @@ export default function Team() {
             </div>
 
             <div>
-              <div className="mono-label mb-1.5">Eligible branch departments</div>
+              <div className="mono-label mb-1.5">Departments</div>
               <div className="flex flex-wrap gap-2">
                 {departments
                   .filter((d) => editWsIds.length === 0 || editWsIds.includes(d.workspaceId))
@@ -415,33 +415,33 @@ export default function Team() {
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
               <TimePicker24
                 id="att-win-start"
-                label="Eligible From"
-                hint="Blank = anytime"
+                label="Allowed from"
+                hint="Blank = any time"
                 value={editWinStart}
                 onChange={setEditWinStart}
               />
               <TimePicker24
                 id="att-core-start"
-                label="Compulsory Start"
+                label="Core start"
                 value={editCoreStart}
                 onChange={setEditCoreStart}
               />
               <TimePicker24
                 id="att-core-end"
-                label="Compulsory End"
+                label="Core end"
                 value={editCoreEnd}
                 onChange={setEditCoreEnd}
               />
               <TimePicker24
                 id="att-half-day"
-                label="Half-Day Starts At"
+                label="Half-day after"
                 value={editHalfDay}
                 onChange={setEditHalfDay}
               />
               <TimePicker24
                 id="att-win-end"
-                label="Lock / Cutoff"
-                hint="Blank = anytime"
+                label="Lock after"
+                hint="Blank = any time"
                 value={editWinEnd}
                 onChange={setEditWinEnd}
               />
@@ -466,7 +466,7 @@ export default function Team() {
               }}
               className="min-h-[40px] bg-ink px-5 font-mono text-[10px] uppercase tracking-[0.08em] text-paper hover:bg-orange disabled:opacity-50"
             >
-              {savingAccess ? 'Saving…' : 'Save Attendance Eligibility'}
+              {savingAccess ? 'Saving…' : 'Save access'}
             </button>
           </div>
         </SectionCard>
@@ -474,11 +474,10 @@ export default function Team() {
         </>
       ) : (
       <div className="grid gap-5 lg:grid-cols-3">
-        <SectionCard title="CrewPulse Trends" eyebrow="Min cohort 5">
+        <SectionCard title="Pulse trends" eyebrow="Anonymous">
           {!pulseCohortMet ? (
             <p className="py-4 text-[13px] text-muted">
-              Cohort threshold not met ({pulseEntries.length}/5 responses). Individual pulse responses are suppressed to
-              preserve anonymity.
+              Needs at least 5 replies to show a team average. Individual answers stay private.
             </p>
           ) : (
             <div className="space-y-3">
@@ -493,9 +492,9 @@ export default function Team() {
           )}
         </SectionCard>
 
-        <SectionCard title="Skill Verification" eyebrow={`${pendingSkills.length} pending`}>
+        <SectionCard title="Skills to verify" eyebrow={`${pendingSkills.length} pending`}>
           {pendingSkills.length === 0 ? (
-            <p className="py-4 text-[13px] text-muted">No self-reported skills awaiting verification.</p>
+            <p className="py-4 text-[13px] text-muted">Nothing to verify.</p>
           ) : (
             <ul className="divide-y divide-rule">
               {pendingSkills.slice(0, 5).map((sk) => (
@@ -521,9 +520,9 @@ export default function Team() {
           )}
         </SectionCard>
 
-        <SectionCard title="Recent Crew Kudos" eyebrow="Team recognition">
+        <SectionCard title="Kudos" eyebrow="Recent">
           {kudos.length === 0 ? (
-            <p className="py-4 text-[13px] text-muted">No peer kudos sent yet.</p>
+            <p className="py-4 text-[13px] text-muted">No kudos yet.</p>
           ) : (
             <ul className="divide-y divide-rule">
               {kudos.slice(0, 4).map((k) => (

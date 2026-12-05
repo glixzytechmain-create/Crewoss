@@ -169,7 +169,7 @@ export default function EmployeeHome() {
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-orange">
-                {activeSession ? 'Active shift' : todayShift ? 'Next scheduled shift' : 'Standby'}
+                {activeSession ? 'On shift' : todayShift ? 'Next shift' : 'Off shift'}
               </span>
               {primaryWorkspace && (
                 <span className="border border-white/15 px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.1em] text-paper/75">
@@ -180,14 +180,12 @@ export default function EmployeeHome() {
             <h2 className="font-display text-2xl font-extrabold tracking-tight text-paper sm:text-3xl">
               {todayShift
                 ? `${todayShift.startTime}–${todayShift.endTime} · ${todayShift.title}`
-                : primaryWorkspace
-                  ? `Ready at ${primaryWorkspace.name}`
-                  : 'No shift scheduled today'}
+                : 'No shift scheduled today'}
             </h2>
             <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-paper/70">
               <span className="inline-flex items-center gap-1.5">
                 <MapPin className="size-3.5 text-orange" />
-                {primaryWorkspace?.address ?? 'No workspace assigned'}
+                {primaryWorkspace?.address ?? 'No site assigned'}
               </span>
               {todayShift && (
                 <span className="inline-flex items-center gap-1.5">
@@ -209,14 +207,14 @@ export default function EmployeeHome() {
               to="/app/attendance"
               className="inline-flex min-h-[44px] items-center gap-2 bg-orange px-5 py-2.5 text-[13px] font-medium text-white transition-colors hover:bg-orange/90"
             >
-              {activeSession ? 'Manage attendance' : 'Check in with ManagerKey'}
+              {activeSession ? 'Clock out' : 'Check in'}
               <ArrowRight className="size-4" />
             </Link>
             <Link
               to="/app/schedule"
               className="inline-flex min-h-[44px] items-center gap-2 border border-white/20 px-4 py-2.5 text-[13px] font-medium text-paper transition-colors hover:border-white/50"
             >
-              <Calendar className="size-4" /> Roster
+              <Calendar className="size-4" /> Schedule
             </Link>
           </div>
         </div>
@@ -275,20 +273,20 @@ export default function EmployeeHome() {
         </SectionCard>
 
         <div className="space-y-5">
-          <SectionCard title="Site pulse" eyebrow={primaryWorkspace?.name ?? 'Workspace'}>
+          <SectionCard title="At your site" eyebrow={primaryWorkspace?.name ?? 'Site'}>
             <div className="space-y-3 text-[13px]">
               <div className="flex items-center justify-between border-b border-rule pb-2.5">
-                <span className="text-muted">Crew on shift</span>
+                <span className="text-muted">On shift</span>
                 <span className="font-mono font-semibold text-ink">{siteOnShiftCount} active</span>
               </div>
               <div className="flex items-center justify-between border-b border-rule pb-2.5">
-                <span className="text-muted">Workspace code</span>
+                <span className="text-muted">Site code</span>
                 <span className="font-mono text-ink">{primaryWorkspace?.workspaceCode8 ?? '—'}</span>
               </div>
               <div className="flex items-center justify-between">
-                <span className="text-muted">Leave requests</span>
+                <span className="text-muted">Leave</span>
                 <span className="font-mono text-ink">
-                  {pendingLeaveCount > 0 ? `${pendingLeaveCount} pending` : 'None pending'}
+                  {pendingLeaveCount > 0 ? `${pendingLeaveCount} pending` : 'None'}
                 </span>
               </div>
             </div>
@@ -296,7 +294,7 @@ export default function EmployeeHome() {
 
           <SectionCard
             title={primaryChannel ? `#${primaryChannel.name}` : 'Team Chat'}
-            eyebrow="Smart Funnel"
+            eyebrow="Team chat"
             action={
               <Link to="/app/chat" className="font-mono text-[10px] uppercase tracking-[0.1em] text-orange hover:underline">
                 Open chat →
@@ -337,7 +335,7 @@ export default function EmployeeHome() {
             >
               <MapPin className="size-4 text-orange" />
               <div className="mt-2 font-display text-sm font-bold text-ink">Workstation</div>
-              <div className="font-mono text-[10px] text-muted">SOPs &amp; safety hub</div>
+              <div className="font-mono text-[10px] text-muted">SOPs and safety</div>
             </Link>
           </div>
         </div>
@@ -345,7 +343,7 @@ export default function EmployeeHome() {
 
       {/* Digital Shift Handover (ADV-04) */}
       <SectionCard
-        title="Digital Handover"
+        title="Shift handover"
         eyebrow={primaryWorkspace?.name ?? 'Shift notes'}
         action={
           <button
@@ -396,14 +394,14 @@ export default function EmployeeHome() {
                 rows={2}
                 value={hoPending}
                 onChange={(e) => setHoPending(e.target.value)}
-                placeholder="Pending items for next shift (one per line)"
+                placeholder="Left for next shift (one per line)"
                 className="w-full border border-rule bg-white p-2.5 text-[13px] text-ink"
               />
               <textarea
                 rows={2}
                 value={hoNext}
                 onChange={(e) => setHoNext(e.target.value)}
-                placeholder="Next-shift priorities or equipment notes"
+                placeholder="Notes for next shift"
                 className="w-full border border-rule bg-white p-2.5 text-[13px] text-ink"
               />
             </div>
@@ -422,7 +420,7 @@ export default function EmployeeHome() {
           if (!latest) {
             return (
               <p className="py-3 text-[13px] text-muted">
-                No shift handover notes recorded yet for {primaryWorkspace?.name ?? 'this workspace'}.
+                No handover notes yet.
               </p>
             )
           }
@@ -440,7 +438,7 @@ export default function EmployeeHome() {
                     onClick={() => void acknowledgeShiftHandover(latest.id)}
                     className="inline-flex min-h-[32px] items-center gap-1 border border-ink bg-ink px-3 font-mono text-[10px] uppercase text-paper hover:bg-orange hover:border-orange"
                   >
-                    Acknowledge receipt
+                    Acknowledge
                   </button>
                 )}
               </div>
@@ -460,7 +458,7 @@ export default function EmployeeHome() {
         })()}
       </SectionCard>
 
-      <SectionCard title="Ask Crew" eyebrow="Personal schedule, leave & tasks">
+      <SectionCard title="Ask Crew" eyebrow="About your schedule, leave and tasks">
         <form
           onSubmit={async (e) => {
             e.preventDefault()
@@ -501,7 +499,7 @@ export default function EmployeeHome() {
             type="text"
             value={askQuestion}
             onChange={(e) => setAskQuestion(e.target.value)}
-            placeholder="e.g., What is my coverage or open tasks today?"
+            placeholder="e.g. What are my open tasks today?"
             aria-label="Ask Crew a question"
             className="min-h-[40px] min-w-[200px] flex-1 border border-rule bg-paper px-3 text-[13px] text-ink"
           />

@@ -312,7 +312,7 @@ export default function EmployeeChat() {
     })
     setDmMemberIds([])
     setShowNewDm(false)
-    toast.success('Direct message created')
+    toast.success('Chat started')
   }
 
   const handleToggleReaction = async (m: ChannelMessage, emoji: string) => {
@@ -332,7 +332,7 @@ export default function EmployeeChat() {
     await updateDoc(doc(db, 'orgs', org.id, 'channels', activeChannel.id, 'messages', m.id), {
       reportedBy: arrayUnion(actingMember.id),
     })
-    toast.success('Message flagged for moderator review')
+    toast.success('Message reported.')
   }
 
   const handleCommsAssist = async (action: 'summarize' | 'rewrite' | 'translate') => {
@@ -366,9 +366,9 @@ export default function EmployeeChat() {
   return (
     <div className="space-y-5">
       <PageHeader
-        eyebrow="Smart Funnel Comms"
-        title="Team Chat"
-        meta={`${visibleChannels.length} channel${visibleChannels.length === 1 ? '' : 's'} · Workspace & Department rooms`}
+        eyebrow="Team chat"
+        title="Chat"
+        meta={`${visibleChannels.length} channel${visibleChannels.length === 1 ? '' : 's'}`}
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <button
@@ -376,7 +376,7 @@ export default function EmployeeChat() {
               onClick={() => setShowNewDm((v) => !v)}
               className="inline-flex min-h-[36px] items-center gap-1.5 border border-rule-2 bg-white px-3 font-mono text-[10px] uppercase tracking-[0.08em] text-ink hover:border-ink"
             >
-              <MessageSquarePlus className="size-3.5 text-orange" /> Direct Message
+              <MessageSquarePlus className="size-3.5 text-orange" /> New DM
             </button>
             {(isAdmin || actingMember.role === 'manager') && (
               <>
@@ -392,7 +392,7 @@ export default function EmployeeChat() {
                   onClick={() => setShowNewChannel((v) => !v)}
                   className="inline-flex min-h-[36px] items-center gap-1.5 bg-ink px-3 font-mono text-[10px] uppercase tracking-[0.08em] text-paper hover:bg-orange"
                 >
-                  <Plus className="size-3.5" /> Channel
+                  <Plus className="size-3.5" /> New channel
                 </button>
               </>
             )}
@@ -402,7 +402,7 @@ export default function EmployeeChat() {
 
       {showNewDm && (
         <form onSubmit={(e) => void handleCreateDm(e)} className="border border-rule bg-white p-4 space-y-3">
-          <div className="mono-label">Start Direct or Group Message</div>
+          <div className="mono-label">Message people</div>
           <div className="flex flex-wrap gap-2">
             {members
               .filter((m) => m.id !== actingMember.id)
@@ -432,7 +432,7 @@ export default function EmployeeChat() {
             disabled={dmMemberIds.length === 0}
             className="min-h-[38px] bg-ink px-4 font-mono text-[10px] uppercase tracking-[0.1em] text-paper hover:bg-orange disabled:opacity-50"
           >
-            Open DM ({dmMemberIds.length})
+            Start chat ({dmMemberIds.length})
           </button>
         </form>
       )}
@@ -452,9 +452,9 @@ export default function EmployeeChat() {
               onChange={(e) => setNewKind(e.target.value as 'workspace' | 'department' | 'announcement')}
               className="min-h-[40px] border border-rule bg-paper px-3 text-[13px] text-ink"
             >
-              <option value="workspace">Workspace Room</option>
-              <option value="department">Department Room</option>
-              <option value="announcement">Announcement</option>
+              <option value="workspace">Site room</option>
+              <option value="department">Team room</option>
+              <option value="announcement">Announcements</option>
             </select>
             {newKind === 'department' && (
               <select
@@ -513,7 +513,7 @@ export default function EmployeeChat() {
           <div className="border-b border-rule p-3 space-y-2">
             <div className="flex items-center justify-between">
               <span className="mono-label">Chats ({filteredVisibleChannels.length})</span>
-              <span className="font-mono text-[9px] uppercase text-green">Auto-synced</span>
+              <span className="font-mono text-[9px] uppercase text-green">Synced</span>
             </div>
             <input
               type="search"
@@ -525,7 +525,7 @@ export default function EmployeeChat() {
             />
           </div>
           {filteredVisibleChannels.length === 0 ? (
-            <p className="p-4 text-[12px] text-muted">No eligible chats yet.</p>
+            <p className="p-4 text-[12px] text-muted">No chats yet.</p>
           ) : (
             <ul className="divide-y divide-rule">
               {filteredVisibleChannels.map((c) => {
@@ -608,7 +608,7 @@ export default function EmployeeChat() {
                       onClick={() => setShowSettings((v) => !v)}
                       className="inline-flex min-h-[34px] items-center gap-1.5 border border-rule-2 bg-white px-2.5 font-mono text-[10px] uppercase tracking-[0.08em] text-ink hover:border-ink"
                     >
-                      <Settings2 className="size-3.5" /> Permissions
+                      <Settings2 className="size-3.5" /> Posting
                     </button>
                   )}
                 </div>
@@ -782,7 +782,7 @@ export default function EmployeeChat() {
                 >
                   <div className="flex items-center justify-between">
                     <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-orange">
-                      AI Task Draft (requires confirmation)
+                      Task draft
                     </span>
                     <button
                       type="button"
@@ -814,7 +814,7 @@ export default function EmployeeChat() {
                       type="submit"
                       className="min-h-[36px] bg-ink px-3 font-mono text-[10px] uppercase tracking-[0.08em] text-paper hover:bg-orange"
                     >
-                      Confirm &amp; Assign
+                      Create task
                     </button>
                   </div>
                 </form>
@@ -902,8 +902,7 @@ export default function EmployeeChat() {
                 </form>
               ) : (
                 <div className="flex items-center gap-2 border-t border-rule bg-paper-2 px-4 py-3 text-[12px] text-muted">
-                  <Lock className="size-3.5 text-orange" /> Only admins or channel moderators can post in #
-                  {activeChannel.name}.
+                  <Lock className="size-3.5 text-orange" /> Only moderators can post here.
                 </div>
               )}
             </>
