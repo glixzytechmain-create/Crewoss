@@ -514,7 +514,7 @@ function FinalCta() {
             <ArrowUpRight className="size-4" />
           </a>
           <span className="mt-2 font-mono text-[10px] uppercase tracking-[0.12em] text-paper/45">
-            SLAY HACKS 2026 · CrewOS
+            CrewOS · one-time PIN, geofenced check-in
           </span>
         </div>
       </div>
@@ -541,7 +541,7 @@ function SiteFooter() {
           <Link to="/admin" className="hover:text-ink">Admin</Link>
         </div>
         <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-muted">
-          Built for SLAY HACKS 2026
+          CrewOS · verified hourly work
         </span>
       </div>
     </footer>

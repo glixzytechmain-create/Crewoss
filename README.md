@@ -1,64 +1,184 @@
-# CrewOS — Workforce OS for Hourly Crews
+# CrewOS — the workforce OS for hourly crews
 
-> **Demo Mode Notice:** CrewOS is a frontend-only hackathon prototype. All crew data, GPS coordinates, ManagerKey PINs, and AI responses are simulated locally in the browser using a unified Zustand store (`src/lib/store.ts`) persisted to `localStorage` with a live simulated clock.
+CrewOS makes every clock-in provable. A supervisor issues a one-time
+ManagerKey PIN, the employee checks in inside the site geofence, and the shift
+is written as a signed, timestamped event. No shared PINs, no paper sheets, no
+background tracking.
 
-## Setup
+- **Live app:** https://gen-lang-client-0110886228.web.app/
+- **Demo login:** sign in on the **Admin** tab with `demo@crewos.app` /
+  `CrewOSDemo2026!`, then use the Crew / Manager / Admin switch in the
+  bottom-left to tour every surface.
+- **Source:** https://github.com/glixzytechmain-create/Crewoss
 
-```bash
-npm install
-npm run dev
-```
+## The problem
 
-Build for production:
+Hourly work runs on a shared PIN, a paper sheet, and a group chat. One person
+can clock in the whole crew, the sheet can be edited after the fact, and nobody
+can prove who was actually on site. CrewOS replaces that with a signed event:
+who issued the code, who used it, where they were, and when.
 
-```bash
-npm run build
-```
+## How it works
+
+One source of truth, three points of view.
+
+| Surface | What it does |
+| --- | --- |
+| **Employee** (`/app`) | See today's shift, check in with a ManagerKey, answer pings, request leave, read the schedule, message the crew, and pick up tasks. Works queued offline and reconciles on reconnect. |
+| **Manager** (`/manager`) | Issue a ManagerKey, watch live coverage, review approvals, read a grounded shift brief, draft tasks from chat, and export attendance. |
+| **Admin** (`/admin`) | Manage the org, people, workspaces, policies, and an immutable audit trail. Org analytics are computed live from attendance sessions, geofence checks, and leave/task collections. |
+
+**ManagerKey** — a six-digit code that expires in 60 seconds, works once, for
+one employee, at one site. The issuer's name is attached to every check-in.
+**Geofence** — the device's location is read once at check-in and checked
+against the site boundary. Outside the fence, the shift does not start.
+**Audit** — every check-in, approval, and AI-proposed action writes a signed
+event.
+
+## AI: grounded, scoped, human-in-the-loop
+
+CrewOS uses Google Gemini server-side only. The model never sees raw tenant
+data directly and never acts on its own. Every AI response is structured JSON,
+reconciled against server-computed counts, and returned with its source mode.
+
+| Endpoint | What it does | Guardrails |
+| --- | --- | --- |
+| `POST /api/ai/shift-brief` | Turns the roster, attendance, leave, tasks, and geofence denials into a short manager brief with suggested actions. | Structured schema, server-reconciled counts, actions marked `requiresConfirmation`. |
+| `POST /api/ai/ask-crew` | Answers manager questions from an allowlist of approved intents. | Fixed intent allowlist, prompt-injection blocklist, no free-form SQL/data access. |
+| `POST /api/ai/chat-to-task` | Drafts a task from a crew chat message. | Workspace and assignee allowlists, returns a draft only. |
+| `POST /api/ai/comms-assist` | Summarises, rewrites, or translates an announcement. | Returns a draft; a human sends it. |
+| `POST /api/ai/knowledge-ask` | Answers policy questions with citations. | ACL-filtered resources, citations required. |
+
+Every endpoint has a deterministic fallback. If the Gemini key is missing or a
+call fails, the API returns a statistics-only response with
+`mode: "deterministic_fallback"` and a reason, so the product never breaks and
+never invents numbers.
+
+**Verified example (live, `mode: "gemini"`):**
+
+> **Input:** Generate a shift brief for the Downtown workspace.
+>
+> **Output:** "Shift brief for Downtown on 2026-12-06: 0 scheduled, 1 checked
+> in, 0 on leave, 0 missing or late, 0 open tasks, and 0 geofence denials."
+>
+> **Suggested action (requires human confirmation):** "Verify unscheduled
+> check-in: Confirm with a supervisor why 1 staff member is checked in when 0
+> are scheduled for Downtown on 2026-12-06."
+
+Responsible-AI properties: grounded citations to record IDs, a "what I used /
+what I did not use" breakdown, a freshness timestamp, role-scoped permissions,
+prompt-injection exclusion of unverified chat, and explicit human approval for
+any action that changes state.
 
 ## Architecture
 
 ```
-┌──────────────────────────────────────────────────────────┐
-│  React 19 + Vite + Tailwind v4 (Lazy-loaded Routes)      │
-│  ├── / (Landing)                                         │
-│  ├── /app/* (Employee: Home, Attendance, Schedule, ...)  │
-│  ├── /manager/* (Manager: Overview, Key, Copilot, ...)   │
-│  └── /admin/* (Admin: Org, People, Policies, Audit)      │
-└───────────────────────────┬──────────────────────────────┘
-                            │
-                            ▼
-┌──────────────────────────────────────────────────────────┐
-│  Unified Store & Simulated Clock (src/lib/store.ts)      │
-│  • Single source of truth for all derived metrics        │
-│  • 1s simulated clock + "+15m" / "Reset" controls        │
-│  • Persisted in localStorage (crewoss-demo-store-v1)     │
-└───────────────────────────┬──────────────────────────────┘
-                            │
-                            ▼
-┌──────────────────────────────────────────────────────────┐
-│  Mock API & Grounded AI Layer (src/lib/mockApi.ts)       │
-│  • generateShiftBrief(): citations + confidence + scope  │
-│  • queryCrewCopilot(): role-scoped permission boundaries │
-│  • exportAttendanceCsv(): audit-backed CSV export        │
-└──────────────────────────────────────────────────────────┘
+React 19 + Vite + Tailwind v4 (lazy routes)
+  /            Landing
+  /app/*       Employee
+  /manager/*   Manager
+  /admin/*     Admin
+        │
+        │ Firebase Auth (email/password, workspace login)
+        │ Firestore real-time listeners (multi-tenant orgs)
+        ▼
+Express API (server.ts)  ──►  Gemini (gemini-4-hydrogen, server-side)
+  • /api/ai/*                 • structured JSON + deterministic fallback
+  • /api/managerkey/*         • server-held challenges, cooldowns, idempotency
+  • /api/attendance/*         • server-authoritative geofence (Haversine)
+  • /api/invites/*            • single-use hashed invite tokens
+  • /api/health
+        │
+        ▼
+Firebase Hosting (dist) + Cloud Run (crewos-api, us-central1)
 ```
 
-## What is Simulated vs Real
+- **Frontend:** React 19, React Router v7, Tailwind v4, Radix primitives,
+  Recharts, TanStack Query, Zustand for local UI state.
+- **Backend:** Express 5 on Cloud Run, `firebase-admin` for server-side auth and
+  Firestore access, `@google/genai` for Gemini.
+- **Data:** Firestore, tenant-scoped under `orgs/{orgId}/...` with security
+  rules. ManagerKey challenges live in server-only collections the client
+  cannot read or write.
+- **Hosting:** Vite build to Firebase Hosting; `/api/**` rewrites to Cloud Run.
+- **Platforms:** the same build runs on the web, and is packaged for Android
+  (Capacitor) and desktop (Electron).
 
-| Capability | Status | Details |
-| --- | --- | --- |
-| UI, routing, responsive layout | **Real** | React 19, React Router v7, Tailwind v4, Recharts |
-| State persistence & derived metrics | **Real (client-side)** | Zustand + `localStorage` (`src/lib/store.ts`) |
-| CSV export | **Real (client-side)** | Generates downloadable `.csv` from live store events |
-| ManagerKey 60s countdown & validation | **Simulated** | Driven by the client-side simulated clock |
-| GPS geofence & device fingerprint | **Simulated** | Uses seeded site coordinates & simulated distances |
-| AI Shift Brief & Crew Copilot | **Simulated (deterministic)** | Grounded in exact store record IDs with permission checks |
-| Offline check-in queue | **Simulated** | Toggle "Offline" in sidebar to queue & reconcile tokens |
+## Security and privacy
 
-## AI Implementation & Responsible AI
+- **Multi-tenant isolation:** Firestore rules deny cross-tenant reads and
+  writes; direct-channel messages and private leave reasons are restricted to
+  their members.
+- **Server-authoritative geofence:** distance, accuracy, and freshness are
+  validated on the server; stale or low-accuracy readings are rejected.
+- **ManagerKey hardening:** server-held challenges, 60-second expiry, single
+  use, lockout after three failed attempts, idempotency keys, and no client
+  access to the vault.
+- **API boundary:** protected endpoints require a verified Firebase bearer
+  token, reject forged tokens, and reject oversized payloads.
+- **No background tracking:** location is read once, at check-in, and attached
+  to that event only.
 
-- **Grounded Citations:** Every sentence in the Shift Brief links to exact record IDs (`ev-*`, `sh-*`, `anom-*`, `lv-*`).
-- **Transparency:** Displays a "What I used / What I didn't" breakdown, freshness timestamp, and confidence level.
-- **Permission Boundaries:** Crew Copilot enforces role scope (e.g., Employee role is denied access to crew-wide payroll/attendance queries).
-- **Prompt-Injection Guard:** Unverified crew chat messages are explicitly excluded from the AI Copilot context.
-- **Human-in-the-Loop:** AI-proposed actions (anomaly escalation, cover broadcasts) require explicit manager approval and write to the Audit Trail.
+## Testing
+
+```bash
+npm test            # unit + security tests
+npm run test:rules  # Firestore rules against the emulator
+```
+
+The suite covers Haversine geofence math and denials (stale, low-accuracy,
+out-of-range), the full ManagerKey happy path plus PIN reuse, expiry, lockout,
+forged binding, and reassigned-manager cases, leave duration/overlap/coverage
+conflicts, invite-token hashing, API auth and payload limits, and cross-tenant
+Firestore isolation.
+
+## Local setup
+
+```bash
+npm install
+cp .env.example .env   # fill in Firebase + GEMINI_API_KEY
+npm run dev            # Vite + Express on http://localhost:3000
+npm run build          # production build to dist/
+```
+
+Without `GEMINI_API_KEY`, the AI endpoints return the deterministic fallback,
+so the app still runs end to end.
+
+## What is real vs seeded demo data
+
+| Capability | Status |
+| --- | --- |
+| Auth, multi-tenant Firestore, real-time sync | **Real** (Firebase) |
+| ManagerKey issue / verify, geofence verification, invites | **Real** (server + `firebase-admin`) |
+| AI briefs, Q&A, chat-to-task, comms, knowledge | **Real** Gemini with deterministic fallback |
+| Audit trail, approvals, leave math, analytics | **Real** (Firestore-backed) |
+| The demo org's people, shifts, and history | **Seeded demo data** for a populated first run |
+
+`src/lib/mockApi.ts` is legacy from an early client-only prototype and is not
+imported by the running app.
+
+## Project structure
+
+```
+src/
+  pages/            route screens (landing, employee, manager, admin)
+  components/       UI, product cards, panels
+  context/          CrewOSContext: auth, Firestore subscriptions, actions
+  server/           server-side auth, ManagerKey vault, Firebase admin
+  lib/              firebase client, geofence math, types, utils
+server.ts           Express API (AI, ManagerKey, geofence, invites, health)
+tests/              API, security, and rules tests
+```
+
+## Team Members & Roles
+
+- **Manaal Pervaiz** (@manaal6) — Frontend Architecture, Testing & Debugging
+- **Pratyush** (@glixzytechmain) — Backend Systems, API & Security
+- **Ashrika Ghimire** (@ashrikaalr) — Demo, Walkthrough & Presentation
+- **Avash Gupta** (@avashguptanepali) — Demo, Walkthrough & Presentation
+
+Third-party libraries are listed in `package.json`.
+
+## License
+
+MIT. See `LICENSE` if present; otherwise treat as MIT for evaluation.
