@@ -139,6 +139,11 @@ export default function ManagerKeyPage() {
                     <div className="text-[14px] font-medium text-ink">{req.employeeName}</div>
                     <div className="text-[12px] text-muted">
                       {req.workspaceName} · {Math.round(req.distanceMeters)}m away
+                      {req.offsite && (
+                        <span className="ml-2 inline-flex items-center rounded bg-orange/10 px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-wide text-orange">
+                          Off-site
+                        </span>
+                      )}
                     </div>
                   </div>
                   <button

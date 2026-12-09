@@ -1,4 +1,4 @@
-import crypto from 'node:crypto';
+﻿import crypto from 'node:crypto';
 import type { GeofenceZone } from '../types/crewos';
 import { evaluateGeofenceObservation, type LocationObservation } from '../lib/geofence';
 import { getAdminFirestore } from './firebaseAdmin';
@@ -23,6 +23,7 @@ export interface GeofenceAttestationPayload {
   accuracyMeters: number;
   issuedAtMs: number;
   expiresAtMs: number;
+  offsite?: boolean;
 }
 
 export interface VaultChallenge {
@@ -48,6 +49,7 @@ export interface VaultChallenge {
   maxAttempts: number;
   consumed: boolean;
   createdAtMs: number;
+  offsite?: boolean;
 }
 
 export class ManagerKeyVault {
@@ -143,6 +145,7 @@ export class ManagerKeyVault {
     zones: GeofenceZone[];
     observation: LocationObservation;
     nowMs?: number;
+    requestOffsite?: boolean;
   }) {
     const nowMs = params.nowMs ?? Date.now();
     if (!params.assignedWorkspaceIds.includes(params.workspaceId)) {
@@ -153,11 +156,52 @@ export class ManagerKeyVault {
         matchedZone: null,
         reason: 'Employee is not assigned to this workspace.',
         attestationToken: null,
+        offsite: false,
       };
     }
 
     const geo = evaluateGeofenceObservation(params.observation, params.zones, nowMs);
     if (!geo.valid || !geo.inside || !geo.matchedZone) {
+      // Off-site check-in: when the employee explicitly requests it, issue an
+      // attestation that records the real distance/accuracy and routes the
+      // request to a supervisor. The supervisor must still approve by issuing a
+      // single-use ManagerKey PIN before any attendance is recorded.
+      if (params.requestOffsite) {
+        const activeZones = params.zones.filter((z) => z.active && z.radiusMeters > 0);
+        const offsiteDistance = Number.isFinite(geo.distanceMeters) ? Math.round(geo.distanceMeters) : 0;
+        const referenceZone: GeofenceZone = {
+          id: geo.matchedZone?.id ?? activeZones[0]?.id ?? 'offsite',
+          name: geo.matchedZone?.name ?? activeZones[0]?.name ?? 'Off-site location',
+          shape: 'circle',
+          centerLat: geo.matchedZone?.centerLat ?? activeZones[0]?.centerLat ?? params.observation.lat,
+          centerLng: geo.matchedZone?.centerLng ?? activeZones[0]?.centerLng ?? params.observation.lng,
+          radiusMeters: geo.matchedZone?.radiusMeters ?? activeZones[0]?.radiusMeters ?? 0,
+          active: true,
+        };
+        const attestationToken = this.signGeofenceAttestation(
+          {
+            uid: params.uid,
+            orgId: params.orgId,
+            employeeId: params.employeeId,
+            workspaceId: params.workspaceId,
+            matchedZoneId: referenceZone.id,
+            matchedZoneName: referenceZone.name,
+            distanceMeters: offsiteDistance,
+            accuracyMeters: Math.max(1, Math.round(params.observation.accuracyMeters || 0)),
+            offsite: true,
+          },
+          nowMs
+        );
+        return {
+          allowed: true as const,
+          code: 'OFFSITE_APPROVAL_REQUIRED' as const,
+          distanceMeters: offsiteDistance,
+          matchedZone: referenceZone,
+          reason: 'Off-site check-in requested. Your supervisor must approve by issuing a ManagerKey PIN.',
+          attestationToken,
+          offsite: true,
+        };
+      }
       return {
         allowed: false as const,
         code: geo.code,
@@ -165,6 +209,7 @@ export class ManagerKeyVault {
         matchedZone: null,
         reason: geo.reason,
         attestationToken: null,
+        offsite: false,
       };
     }
 
@@ -178,6 +223,7 @@ export class ManagerKeyVault {
         matchedZoneName: geo.matchedZone.name,
         distanceMeters: geo.distanceMeters,
         accuracyMeters: Math.round(params.observation.accuracyMeters),
+        offsite: false,
       },
       nowMs
     );
@@ -189,6 +235,7 @@ export class ManagerKeyVault {
       matchedZone: geo.matchedZone,
       reason: geo.reason,
       attestationToken,
+      offsite: false,
     };
   }
 
@@ -271,6 +318,7 @@ export class ManagerKeyVault {
       maxAttempts: ManagerKeyVault.MAX_ATTEMPTS,
       consumed: false,
       createdAtMs: nowMs,
+      offsite: att.payload.offsite === true,
     };
 
     this.challenges.set(challengeId, challenge);
@@ -360,6 +408,7 @@ export class ManagerKeyVault {
         matchedZoneName: string;
         distanceMeters: number;
         accuracyMeters: number;
+        offsite: boolean;
       }
     | { ok: false; statusCode: number; code: string; error: string; attemptsRemaining?: number } {
     const nowMs = params.nowMs ?? Date.now();
@@ -406,7 +455,7 @@ export class ManagerKeyVault {
           ok: false,
           statusCode: 429,
           code: 'ATTEMPTS_EXHAUSTED',
-          error: 'Incorrect PIN. Maximum attempts reached — challenge locked for 30 seconds.',
+          error: 'Incorrect PIN. Maximum attempts reached â€” challenge locked for 30 seconds.',
           attemptsRemaining: 0,
         };
       }
@@ -433,6 +482,7 @@ export class ManagerKeyVault {
       matchedZoneName: challenge.matchedZoneName,
       distanceMeters: challenge.distanceMeters,
       accuracyMeters: challenge.accuracyMeters,
+      offsite: challenge.offsite === true,
     };
   }
 

@@ -31,7 +31,9 @@ One source of truth, three points of view.
 **ManagerKey** — a six-digit code that expires in 60 seconds, works once, for
 one employee, at one site. The issuer's name is attached to every check-in.
 **Geofence** — the device's location is read once at check-in and checked
-against the site boundary. Outside the fence, the shift does not start.
+against the site boundary. Outside the fence, the shift does not start unless
+the employee requests an **off-site check-in**, which records the real distance
+and only proceeds when a supervisor approves it with a ManagerKey PIN.
 **Audit** — every check-in, approval, and AI-proposed action writes a signed
 event.
 
@@ -127,10 +129,11 @@ npm run test:rules  # Firestore rules against the emulator
 ```
 
 The suite covers Haversine geofence math and denials (stale, low-accuracy,
-out-of-range), the full ManagerKey happy path plus PIN reuse, expiry, lockout,
-forged binding, and reassigned-manager cases, leave duration/overlap/coverage
-conflicts, invite-token hashing, API auth and payload limits, and cross-tenant
-Firestore isolation.
+out-of-range), supervisor-approved off-site attestations, the full ManagerKey
+happy path plus PIN reuse, expiry, lockout, forged binding, and
+reassigned-manager cases, leave duration/overlap/coverage conflicts,
+invite-token hashing, API auth and payload limits, and cross-tenant Firestore
+isolation.
 
 ## Local setup
 

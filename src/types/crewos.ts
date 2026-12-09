@@ -287,6 +287,7 @@ export interface ManagerKeyRequest {
   distanceMeters: number;
   accuracyMeters: number;
   matchedZoneName?: string;
+  offsite?: boolean;
   attempts: number;
   expiresAtIso?: string;
   createdAt?: unknown;

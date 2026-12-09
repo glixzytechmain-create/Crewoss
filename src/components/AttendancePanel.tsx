@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+﻿import React, { useMemo, useRef, useState } from 'react';
 import {
   MapPin,
   ShieldCheck,
@@ -27,7 +27,15 @@ interface VerificationState {
   matchedZoneName?: string;
   attestationToken?: string;
   challengeId?: string;
+  offsite?: boolean;
+  canRequestOffsite?: boolean;
   lastPoint?: { lat: number; lng: number; inside: boolean; label: string } | null;
+}
+
+function formatDistance(meters?: number): string {
+  const m = Math.max(0, Math.round(Number(meters || 0)));
+  if (m >= 1000) return `${(m / 1000).toFixed(m >= 100000 ? 0 : 1)}km`;
+  return `${m}m`;
 }
 
 export function AttendancePanel() {
@@ -71,6 +79,7 @@ export function AttendancePanel() {
   const [submittingPin, setSubmittingPin] = useState(false);
   const [correctionReason, setCorrectionReason] = useState('');
   const [showCorrectionForm, setShowCorrectionForm] = useState(false);
+  const lastObsRef = useRef<LocationObservation | null>(null);
 
   const todayShift = useMemo(() => {
     if (!actingMember) return null;
@@ -135,14 +144,19 @@ export function AttendancePanel() {
   const submitObservationToServer = async (
     obs: LocationObservation,
     targetWsId: string,
-    label: string
+    label: string,
+    requestOffsite = false
   ) => {
     const ws = workspaces.find((w) => w.id === targetWsId);
     if (!ws) return;
 
+    lastObsRef.current = obs;
+
     setVerification({
       status: 'locating',
-      message: 'Validating coordinates, GPS accuracy, freshness, and workspace assignment on server...',
+      message: requestOffsite
+        ? 'Submitting off-site check-in request for supervisor approval...'
+        : 'Validating coordinates, GPS accuracy, freshness, and workspace assignment on server...',
       lastPoint: null,
     });
     setPinError(null);
@@ -162,6 +176,7 @@ export function AttendancePanel() {
           lng: obs.lng,
           accuracyMeters: obs.accuracyMeters,
           observedAtMs: obs.observedAtMs,
+          requestOffsite,
         }),
       });
 
@@ -191,6 +206,11 @@ export function AttendancePanel() {
           message: data.reason || 'Outside assigned workspace geofence.',
           distanceMeters: data.distanceMeters,
           accuracyMeters: Math.round(obs.accuracyMeters),
+          canRequestOffsite:
+            !requestOffsite &&
+            ['OUTSIDE_ZONE', 'POOR_ACCURACY', 'STALE_LOCATION', 'NO_ACTIVE_ZONES'].includes(
+              String(data.code)
+            ),
           lastPoint: { lat: obs.lat, lng: obs.lng, inside: false, label },
         });
         pushToast('error', `Check-in denied: ${data.code}`);
@@ -245,6 +265,7 @@ export function AttendancePanel() {
         distanceMeters: chData.distanceMeters,
         accuracyMeters: chData.accuracyMeters,
         matchedZoneName: chData.matchedZoneName,
+        offsite: chData.offsite === true,
         attempts: 0,
       });
 
@@ -252,19 +273,31 @@ export function AttendancePanel() {
         action: 'managerkey.requested',
         targetType: 'managerKeyRequest',
         targetId: chData.challengeId,
-        summary: `${actingMember.displayName} verified inside ${chData.matchedZoneName} (${chData.distanceMeters}m) and requested ManagerKey PIN from supervisor.`,
+        summary:
+          chData.offsite === true
+            ? `${actingMember.displayName} requested off-site check-in (${formatDistance(chData.distanceMeters)} from ${chData.matchedZoneName}) and awaits supervisor approval.`
+            : `${actingMember.displayName} verified inside ${chData.matchedZoneName} (${chData.distanceMeters}m) and requested ManagerKey PIN from supervisor.`,
       });
 
       setVerification({
         status: 'challenge_pending',
-        message: `Verified inside ${chData.matchedZoneName} (${chData.distanceMeters}m from center). ManagerKey request sent to ${primaryManager?.displayName || 'your assigned supervisor'}.`,
+        message:
+          chData.offsite === true
+            ? `Off-site check-in requested (${formatDistance(chData.distanceMeters)} from ${chData.matchedZoneName}). Waiting for ${primaryManager?.displayName || 'your supervisor'} to approve by issuing a ManagerKey PIN.`
+            : `Verified inside ${chData.matchedZoneName} (${chData.distanceMeters}m from center). ManagerKey request sent to ${primaryManager?.displayName || 'your assigned supervisor'}.`,
         distanceMeters: chData.distanceMeters,
         accuracyMeters: chData.accuracyMeters,
         matchedZoneName: chData.matchedZoneName,
+        offsite: chData.offsite === true,
         challengeId: chData.challengeId,
-        lastPoint: { lat: obs.lat, lng: obs.lng, inside: true, label },
+        lastPoint: { lat: obs.lat, lng: obs.lng, inside: chData.offsite !== true, label },
       });
-      pushToast('success', 'Inside geofence! Supervisor notified to issue your 6-digit ManagerKey PIN.');
+      pushToast(
+        'success',
+        chData.offsite === true
+          ? 'Off-site request submitted. Supervisor must approve with a ManagerKey PIN.'
+          : 'Inside geofence! Supervisor notified to issue your 6-digit ManagerKey PIN.'
+      );
     } catch (err) {
       setVerification({
         status: 'denied',
@@ -306,6 +339,16 @@ export function AttendancePanel() {
       },
       { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
     );
+  };
+
+  // Employee explicitly requests an off-site check-in; a supervisor must approve it.
+  const handleRequestOffsite = () => {
+    const obs = lastObsRef.current;
+    if (!obs) {
+      pushToast('error', 'Capture a fresh location reading before requesting off-site check-in.');
+      return;
+    }
+    submitObservationToServer(obs, activeWorkspaceId, 'Off-site request', true);
   };
 
   // Submit 6-digit ManagerKey PIN to backend for cryptographic verification
@@ -376,7 +419,10 @@ export function AttendancePanel() {
         employeeId: actingMember.id,
         workspaceId: wsId,
         eventType: 'clock_in',
-        reason: `Verified via single-use ManagerKey PIN inside ${data.matchedZoneName}`,
+        reason:
+          data.offsite === true
+            ? `Manager-approved off-site check-in (${formatDistance(data.distanceMeters)} from ${data.matchedZoneName}).`
+            : `Verified via single-use ManagerKey PIN inside ${data.matchedZoneName}`,
         distanceMeters: data.distanceMeters,
         accuracyMeters: data.accuracyMeters,
         serverTimestampIso: data.serverTimestampIso,
@@ -386,13 +432,19 @@ export function AttendancePanel() {
         action: 'attendance.clock_in_verified',
         targetType: 'attendanceSession',
         targetId: data.sessionId,
-        summary: `${actingMember.displayName} clocked in at ${wsId} verified by ManagerKey PIN.`,
+        summary:
+          data.offsite === true
+            ? `${actingMember.displayName} clocked in off-site at ${wsId}, approved by ManagerKey PIN.`
+            : `${actingMember.displayName} clocked in at ${wsId} verified by ManagerKey PIN.`,
       });
 
       setPinInput('');
       setVerification({
         status: 'checked_in',
-        message: 'Clock-in verified with server timestamp and immutable audit record.',
+        message:
+          data.offsite === true
+            ? 'Off-site check-in approved by supervisor. Server timestamp and immutable audit record saved.'
+            : 'Clock-in verified with server timestamp and immutable audit record.',
       });
       pushToast('success', 'Checked in! Shift timer is now live.');
     } catch (err) {
@@ -493,15 +545,15 @@ export function AttendancePanel() {
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <p className="text-xs font-medium text-teal-700 dark:text-teal-400">
-            Foreground Attendance · Zero Continuous Tracking
+            Foreground Attendance Â· Zero Continuous Tracking
           </p>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white mt-0.5">
             ManagerKey Check-In
           </h1>
           <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
             Signed in as <span className="font-medium text-slate-900 dark:text-slate-200">{actingMember.displayName}</span>
-            {' · '}Supervisor: {primaryManager?.displayName || 'Assigned Manager'}
-            {backupManagers.length > 0 && ` · Backup: ${backupManagers.map((m) => m?.displayName).join(', ')}`}
+            {' Â· '}Supervisor: {primaryManager?.displayName || 'Assigned Manager'}
+            {backupManagers.length > 0 && ` Â· Backup: ${backupManagers.map((m) => m?.displayName).join(', ')}`}
           </p>
         </div>
 
@@ -561,13 +613,13 @@ export function AttendancePanel() {
                   <CheckCircle2 className="w-6 h-6 text-emerald-700 dark:text-emerald-400 shrink-0" />
                   <div>
                     <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                      {activeSession.status === 'on_break' ? 'Currently On Break' : 'Checked In · Verified Shift Active'}
+                      {activeSession.status === 'on_break' ? 'Currently On Break' : 'Checked In Â· Verified Shift Active'}
                     </h2>
                     <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5 font-mono">
                       Clock-in: {new Date(activeSession.clockInAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                      {' · '}
+                      {' Â· '}
                       {workspaces.find((w) => w.id === activeSession.workspaceId)?.name || activeSession.workspaceId}
-                      {' · '}
+                      {' Â· '}
                       Break: {activeSession.breakMinutes}m
                     </p>
                   </div>
@@ -644,8 +696,8 @@ export function AttendancePanel() {
                   <Clock className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
                   {todayShift ? (
                     <span>
-                      Today’s Shift: <strong className="text-slate-900 dark:text-white">{todayShift.title}</strong> ·{' '}
-                      <span className="font-mono">{todayShift.startTime}–{todayShift.endTime}</span>
+                      Todayâ€™s Shift: <strong className="text-slate-900 dark:text-white">{todayShift.title}</strong> Â·{' '}
+                      <span className="font-mono">{todayShift.startTime}â€“{todayShift.endTime}</span>
                     </span>
                   ) : (
                     <span>No published shift scheduled today (ad-hoc check-in permitted by workspace policy)</span>
@@ -707,7 +759,7 @@ export function AttendancePanel() {
                       <MapPin className="w-4 h-4 text-teal-500 shrink-0 mt-0.5" />
                       <div>
                         <p className="font-semibold text-slate-800 dark:text-slate-200">
-                          Strict Geofence PIN Gate ·{' '}
+                          Strict Geofence PIN Gate Â·{' '}
                           <span className="font-mono text-teal-600 dark:text-teal-400">
                             {activeWorkspace.geofences
                               .filter((g) => g.active)
@@ -731,9 +783,25 @@ export function AttendancePanel() {
                       <ShieldAlert className="w-5 h-5 text-red-700 dark:text-red-400 shrink-0 mt-0.5" />
                       <div className="space-y-1 text-xs">
                         <div className="font-semibold text-red-900 dark:text-red-200">
-                          Check-In Denied · {verification.code || 'POLICY_BLOCKED'}
+                          Check-In Denied Â· {verification.code || 'POLICY_BLOCKED'}
                         </div>
                         <p className="text-red-800 dark:text-red-300">{verification.message}</p>
+                        {verification.canRequestOffsite && (
+                          <div className="pt-2 space-y-1.5">
+                            <p className="text-red-800/80 dark:text-red-300/80">
+                              Working remotely or off-site? You can request a supervisor-approved off-site check-in.
+                              The exact distance is recorded and your supervisor must approve it.
+                            </p>
+                            <button
+                              type="button"
+                              onClick={handleRequestOffsite}
+                              className="min-h-[40px] inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-red-300 dark:border-red-800 bg-white dark:bg-slate-900 text-xs font-semibold text-red-800 dark:text-red-200 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors"
+                            >
+                              <Navigation className="w-3.5 h-3.5" />
+                              Request Off-Site Check-In (Needs Supervisor Approval)
+                            </button>
+                          </div>
+                        )}
                       </div>
                     </div>
                   )}
@@ -749,7 +817,7 @@ export function AttendancePanel() {
                           Enter 6-Digit ManagerKey PIN
                         </h3>
                         <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
-                          Challenge <span className="font-mono">{activeChallengeId}</span> · Ask{' '}
+                          Challenge <span className="font-mono">{activeChallengeId}</span> Â· Ask{' '}
                           <strong>{primaryManager?.displayName || 'your assigned supervisor'}</strong> for the live
                           one-time PIN from their authenticated CrewOS inbox.
                         </p>
@@ -806,7 +874,7 @@ export function AttendancePanel() {
                     <div className="space-y-0.5">
                       <div className="font-semibold text-slate-900 dark:text-slate-100">
                         {ev.eventType.replace(/_/g, ' ')}
-                        {' · '}
+                        {' Â· '}
                         <span className="font-normal text-slate-500">
                           {workspaces.find((w) => w.id === ev.workspaceId)?.code || ev.workspaceId}
                         </span>

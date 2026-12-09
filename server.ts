@@ -322,6 +322,7 @@ export function createApiApp() {
       lng,
       accuracyMeters,
       observedAtMs,
+      requestOffsite,
     } = body as {
       orgId?: string;
       employeeId?: string;
@@ -332,6 +333,7 @@ export function createApiApp() {
       lng?: number;
       accuracyMeters?: number;
       observedAtMs?: number;
+      requestOffsite?: boolean;
     };
 
     if (!orgId || !employeeId || !workspaceId) {
@@ -375,6 +377,7 @@ export function createApiApp() {
         accuracyMeters: Number(accuracyMeters),
         observedAtMs: Number(observedAtMs),
       },
+      requestOffsite: Boolean(requestOffsite),
     });
 
     if (!result.allowed) {
@@ -383,6 +386,7 @@ export function createApiApp() {
         code: result.code,
         distanceMeters: result.distanceMeters,
         reason: result.reason,
+        offsite: false,
         serverTimestampIso: new Date().toISOString(),
       });
       return;
@@ -395,6 +399,7 @@ export function createApiApp() {
       matchedZone: result.matchedZone,
       reason: result.reason,
       attestationToken: result.attestationToken,
+      offsite: result.offsite === true,
       serverTimestampIso: new Date().toISOString(),
     });
   });
@@ -540,6 +545,7 @@ export function createApiApp() {
       matchedZoneName: result.challenge.matchedZoneName,
       distanceMeters: result.challenge.distanceMeters,
       accuracyMeters: result.challenge.accuracyMeters,
+      offsite: result.challenge.offsite === true,
       serverTimestampIso: new Date().toISOString(),
     });
   });
@@ -639,6 +645,7 @@ export function createApiApp() {
       matchedZoneName: result.matchedZoneName,
       distanceMeters: result.distanceMeters,
       accuracyMeters: result.accuracyMeters,
+      offsite: result.offsite === true,
     });
   });
 

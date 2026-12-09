@@ -103,6 +103,77 @@ describe('Phase 3: ManagerKey Cryptographic Negative & Positive Security Tests',
     expect(res.code).toBe('WRONG_WORKSPACE');
   });
 
+  it('denies off-site request for unassigned workspace even when requested', () => {
+    const vault = new ManagerKeyVault();
+    const res = vault.verifyLocationAndSign({
+      uid: 'uid_1',
+      orgId: 'org_demo',
+      employeeId: 'mem_samira',
+      workspaceId: 'ws_midtown',
+      assignedWorkspaceIds: ['ws_soho'],
+      zones: SOHO_ZONES,
+      observation: { lat: 0, lng: 0, accuracyMeters: 10, observedAtMs: Date.now() },
+      requestOffsite: true,
+    });
+    expect(res.allowed).toBe(false);
+    expect(res.code).toBe('WRONG_WORKSPACE');
+  });
+
+  it('issues a supervisor-approval off-site attestation only when explicitly requested', () => {
+    const vault = new ManagerKeyVault();
+    const t0 = 1_700_000_000_000;
+    const farObservation = { lat: 51.5074, lng: -0.1278, accuracyMeters: 30, observedAtMs: t0 - 2000 };
+
+    // Ordinary out-of-fence check-in stays blocked.
+    const denied = vault.verifyLocationAndSign({
+      uid: 'uid_1',
+      orgId: 'org_demo',
+      employeeId: 'mem_alex',
+      workspaceId: 'ws_soho',
+      assignedWorkspaceIds: ['ws_soho'],
+      zones: SOHO_ZONES,
+      observation: farObservation,
+      nowMs: t0,
+    });
+    expect(denied.allowed).toBe(false);
+    expect(denied.code).toBe('OUTSIDE_ZONE');
+    expect(denied.offsite).toBe(false);
+
+    // Explicit off-site request produces a signed, supervisor-approval attestation.
+    const offsite = vault.verifyLocationAndSign({
+      uid: 'uid_1',
+      orgId: 'org_demo',
+      employeeId: 'mem_alex',
+      workspaceId: 'ws_soho',
+      assignedWorkspaceIds: ['ws_soho'],
+      zones: SOHO_ZONES,
+      observation: farObservation,
+      nowMs: t0,
+      requestOffsite: true,
+    });
+    expect(offsite.allowed).toBe(true);
+    expect(offsite.offsite).toBe(true);
+    expect(offsite.code).toBe('OFFSITE_APPROVAL_REQUIRED');
+    expect(offsite.distanceMeters).toBeGreaterThan(1000);
+    expect(offsite.attestationToken).toBeTruthy();
+
+    // The supervisor still has to approve: the challenge carries the off-site flag.
+    const ch = vault.createChallenge({
+      uid: 'uid_1',
+      orgId: 'org_demo',
+      employeeId: 'mem_alex',
+      workspaceId: 'ws_soho',
+      intent: 'clock_in',
+      primaryManagerId: 'mem_mgr_maya',
+      backupManagerIds: ['mem_mgr_devon'],
+      attestationToken: offsite.attestationToken!,
+      idempotencyKey: 'idem_offsite',
+      nowMs: t0,
+    });
+    expect(ch.ok).toBe(true);
+    if (ch.ok) expect(ch.challenge.offsite).toBe(true);
+  });
+
   it('enforces full happy path + blocks PIN reuse + blocks unauthorized/reassigned manager + blocks forged binding', () => {
     const vault = new ManagerKeyVault();
     const t0 = 1_700_000_000_000;

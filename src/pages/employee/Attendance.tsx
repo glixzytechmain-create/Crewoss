@@ -35,6 +35,7 @@ interface GeofenceResult {
   matchedZoneName?: string
   attestationToken?: string
   reason?: string
+  offsite?: boolean
 }
 
 function getInitials(name: string): string {
@@ -116,6 +117,8 @@ export default function Attendance() {
   const [error, setError] = useState<string | null>(null)
   const [attemptsLeft, setAttemptsLeft] = useState(5)
   const [lockedLeft, setLockedLeft] = useState(0)
+  const [canRequestOffsite, setCanRequestOffsite] = useState(false)
+  const [offsiteRequest, setOffsiteRequest] = useState(false)
   const [lastReceipt, setLastReceipt] = useState<{
     eventId: string
     site: string
@@ -235,9 +238,10 @@ export default function Attendance() {
       .slice(0, 6)
   }, [actingMember, attendanceEvents])
 
-  const handleVerifyLocationAndRequestKey = async () => {
+  const handleVerifyLocationAndRequestKey = async (requestOffsite = false) => {
     if (!actingMember || !activeWorkspace) return
     setError(null)
+    setCanRequestOffsite(false)
 
     if (intent === 'clock_in') {
       const win = getWindowStatus()
@@ -282,6 +286,7 @@ export default function Attendance() {
           accuracyMeters,
           observedAtMs: pos.timestamp || Date.now(),
           zones: activeWorkspace.geofences ?? [],
+          requestOffsite,
         }),
       })
       const geoJson = await geoRes.json()
@@ -299,17 +304,25 @@ export default function Attendance() {
           distanceMeters: geoJson.distanceMeters,
           accuracyMeters,
         })
+        setCanRequestOffsite(
+          !requestOffsite &&
+            ['OUTSIDE_ZONE', 'POOR_ACCURACY', 'STALE_LOCATION', 'NO_ACTIVE_ZONES'].includes(
+              String(geoJson.code),
+            ),
+        )
         setError(geoJson.reason || geoJson.error || 'You appear to be outside the workspace perimeter.')
         setBusy(false)
         return
       }
 
+      setOffsiteRequest(geoJson.offsite === true)
       setGeoResult({
         inside: true,
         distanceMeters: geoJson.distanceMeters,
         matchedZoneId: geoJson.matchedZone?.id,
         matchedZoneName: geoJson.matchedZone?.name,
         attestationToken: geoJson.attestationToken,
+        offsite: geoJson.offsite === true,
       })
 
       if (intent === 'clock_out' && activeSession) {
@@ -359,6 +372,7 @@ export default function Attendance() {
         distanceMeters: geoJson.distanceMeters ?? 0,
         accuracyMeters,
         matchedZoneName: geoJson.matchedZone?.name,
+        offsite: geoJson.offsite === true,
         attempts: 0,
       })
 
@@ -367,7 +381,10 @@ export default function Attendance() {
           recipientMemberId: primaryManager.id,
           type: 'managerkey',
           title: `ManagerKey ${intent === 'clock_out' ? 'clock-out' : 'check-in'} request`,
-          summary: `${actingMember.displayName} is on-site at ${activeWorkspace.name} (${Math.round(geoJson.distanceMeters ?? 0)} m) awaiting a 6-digit PIN.`,
+          summary:
+            geoJson.offsite === true
+              ? `${actingMember.displayName} requested an off-site ${intent === 'clock_out' ? 'clock-out' : 'check-in'} (${Math.round(geoJson.distanceMeters ?? 0)} m from ${activeWorkspace.name}) and needs your approval.`
+              : `${actingMember.displayName} is on-site at ${activeWorkspace.name} (${Math.round(geoJson.distanceMeters ?? 0)} m) awaiting a 6-digit PIN.`,
           linkTo: '/manager/managerkey',
         })
       }
@@ -462,13 +479,14 @@ export default function Attendance() {
           employeeId: actingMember.id,
           workspaceId: activeWorkspace.id,
           eventType: 'clock_in',
+          ...(offsiteRequest ? { reason: 'Manager-approved off-site check-in' } : {}),
           distanceMeters: geoResult?.distanceMeters,
           accuracyMeters: coords.accuracy,
           serverTimestampIso: nowIso,
         })
         setLastReceipt({
           eventId: sessionId.slice(0, 8).toUpperCase(),
-          site: activeWorkspace.name,
+          site: offsiteRequest ? `${activeWorkspace.name} (Off-site)` : activeWorkspace.name,
           issuer: primaryManager?.displayName ?? 'Supervisor',
           distance: `${Math.round(geoResult?.distanceMeters ?? 0)} m`,
           timestamp: formatClock(nowIso),
@@ -1000,9 +1018,11 @@ export default function Attendance() {
                     <span className="flex items-center gap-2 text-[13px] text-ink-2">
                       <MapPin className={cn('size-4', geoResult?.inside === false ? 'text-red' : 'text-green')} />
                       {geoResult
-                        ? geoResult.inside
-                          ? `Inside ${activeWorkspace?.name}`
-                          : `Outside ${activeWorkspace?.name}`
+                        ? geoResult.offsite
+                          ? `Off-site request to ${activeWorkspace?.name}`
+                          : geoResult.inside
+                            ? `Inside ${activeWorkspace?.name}`
+                            : `Outside ${activeWorkspace?.name}`
                         : `Ready to read GPS for ${activeWorkspace?.name ?? 'site'}`}
                     </span>
                     <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-muted">
@@ -1069,6 +1089,17 @@ export default function Attendance() {
                     )}
                   </button>
                 )}
+
+                {canRequestOffsite && !confirmClockOut && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleVerifyLocationAndRequestKey(true)}
+                    className="mt-2 inline-flex h-11 w-full items-center justify-center gap-2 border border-rule bg-paper text-[13px] font-medium text-ink transition-colors hover:border-orange hover:text-orange disabled:opacity-50"
+                  >
+                    {busy ? 'Submitting…' : 'Request off-site check-in (supervisor approval)'}
+                  </button>
+                )}
                   </>
                 )}
               </div>
@@ -1086,6 +1117,11 @@ export default function Attendance() {
                   Ask <span className="font-medium text-ink">{primaryManager?.displayName ?? 'your manager'}</span> for
                   the 6-digit code.
                 </p>
+                {offsiteRequest && (
+                  <p className="mt-1 border border-orange/40 bg-orange/5 px-2.5 py-1.5 font-mono text-[10px] text-orange">
+                    Off-site request · your supervisor approves it by sharing this code
+                  </p>
+                )}
 
                 <div className="mt-3">
                   <PinCells value={pin} />

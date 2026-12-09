@@ -10,6 +10,12 @@ interface IssuedPinSession {
   expiresAtMs: number;
 }
 
+function formatDistance(meters?: number): string {
+  const m = Math.max(0, Math.round(Number(meters || 0)));
+  if (m >= 1000) return `${(m / 1000).toFixed(m >= 100000 ? 0 : 1)}km`;
+  return `${m}m`;
+}
+
 export function ManagerKeyInboxPanel() {
   const {
     org,
@@ -242,7 +248,12 @@ export function ManagerKeyInboxPanel() {
                     </div>
                     <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                       {req.workspaceName} · {req.matchedZoneName || 'Verified Zone'} ·{' '}
-                      <span className="font-mono">{req.distanceMeters}m</span> (±{req.accuracyMeters}m)
+                      <span className="font-mono">{formatDistance(req.distanceMeters)}</span> (±{req.accuracyMeters}m)
+                      {req.offsite && (
+                        <span className="ml-2 inline-flex items-center rounded-full bg-amber-100 dark:bg-amber-950/50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-800 dark:text-amber-300">
+                          Off-site
+                        </span>
+                      )}
                     </div>
                   </div>
                   <span className="text-xs font-mono text-slate-500">{req.id}</span>
