@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+﻿import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router'
 import {
   AlertTriangle,
@@ -31,6 +31,7 @@ const STEPS = [
 interface GeofenceResult {
   inside: boolean
   distanceMeters: number
+  accuracyMeters?: number
   matchedZoneId?: string
   matchedZoneName?: string
   attestationToken?: string
@@ -48,9 +49,9 @@ function getInitials(name: string): string {
 }
 
 function formatClock(iso?: string): string {
-  if (!iso) return '—'
+  if (!iso) return 'â€”'
   const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return '—'
+  if (Number.isNaN(d.getTime())) return 'â€”'
   return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
 }
 
@@ -63,6 +64,7 @@ export default function Attendance() {
     shifts,
     attendanceSessions,
     attendanceEvents,
+    managerKeyRequests,
     persistManagerKeyRequest,
     updateManagerKeyRequest,
     createAttendanceSession,
@@ -228,6 +230,34 @@ export default function Attendance() {
     return () => clearInterval(t)
   }, [lockedLeft])
 
+  // Resume a check-in after the demo switches to the manager and back:
+  // once a supervisor has issued a PIN, restore the waiting challenge.
+  useEffect(() => {
+    if (step !== 'location' || activeSession) return
+    const pending = managerKeyRequests.find(
+      (r) =>
+        r.employeeId === actingMember?.id &&
+        r.status === 'pin_issued' &&
+        r.intent === 'clock_in',
+    )
+    if (!pending) return
+    const ws = workspaces.find((w) => w.id === pending.workspaceId)
+    if (ws) setSelectedWorkspaceId(ws.id)
+    setChallengeId(pending.id)
+    setIssuedExpiresAt(null)
+    setAttemptsLeft(5)
+    setPin('')
+    setOffsiteRequest(pending.offsite === true)
+    setGeoResult({
+      inside: true,
+      distanceMeters: pending.distanceMeters,
+      accuracyMeters: pending.accuracyMeters,
+      matchedZoneName: pending.matchedZoneName,
+      offsite: pending.offsite === true,
+    })
+    setStep('pin')
+  }, [managerKeyRequests, step, activeSession, actingMember, workspaces])
+
   const intent: 'clock_in' | 'clock_out' = activeSession ? 'clock_out' : 'clock_in'
   const stepIndex = STEPS.findIndex((s) => s.id === step)
 
@@ -319,6 +349,7 @@ export default function Attendance() {
       setGeoResult({
         inside: true,
         distanceMeters: geoJson.distanceMeters,
+        accuracyMeters,
         matchedZoneId: geoJson.matchedZone?.id,
         matchedZoneName: geoJson.matchedZone?.name,
         attestationToken: geoJson.attestationToken,
@@ -414,10 +445,12 @@ export default function Attendance() {
   }
 
   async function verifyPin() {
-    if (!actingMember || !activeWorkspace || !challengeId || !coords) return
+    if (!actingMember || !activeWorkspace || !challengeId) return
     if (lockedLeft > 0 || pin.length < 6) return
     setBusy(true)
     setError(null)
+
+    const accuracyNow = geoResult?.accuracyMeters ?? coords?.accuracy
 
     try {
       const headers = await getAuthHeader()
@@ -444,7 +477,7 @@ export default function Attendance() {
         })
         if (res.status === 423 || nextLeft === 0) {
           setLockedLeft(30)
-          setError('Incorrect PIN. Locked out for 30s — request a fresh ManagerKey.')
+          setError('Incorrect PIN. Locked out for 30s â€” request a fresh ManagerKey.')
         } else {
           setError(json.error || `Incorrect ManagerKey (${nextLeft} attempts left).`)
         }
@@ -472,7 +505,7 @@ export default function Attendance() {
           workMode: 'onsite',
           dayClassification: getWindowStatus().isHalfDay ? 'half_day' : 'full_day',
           distanceMeters: geoResult?.distanceMeters,
-          accuracyMeters: coords.accuracy,
+          accuracyMeters: accuracyNow,
         })
         await recordAttendanceEvent({
           sessionId,
@@ -481,7 +514,7 @@ export default function Attendance() {
           eventType: 'clock_in',
           ...(offsiteRequest ? { reason: 'Manager-approved off-site check-in' } : {}),
           distanceMeters: geoResult?.distanceMeters,
-          accuracyMeters: coords.accuracy,
+          accuracyMeters: accuracyNow,
           serverTimestampIso: nowIso,
         })
         setLastReceipt({
@@ -503,7 +536,7 @@ export default function Attendance() {
           workspaceId: activeWorkspace.id,
           eventType: 'clock_out',
           distanceMeters: geoResult?.distanceMeters,
-          accuracyMeters: coords.accuracy,
+          accuracyMeters: accuracyNow,
           serverTimestampIso: nowIso,
         })
         setLastReceipt({
@@ -711,7 +744,7 @@ export default function Attendance() {
       <PageHeader
         eyebrow="Attendance"
         title={activeSession ? 'Active Shift & Check-out' : 'Check in'}
-        meta={`${today} · ${activeWorkspace?.name ?? 'No workspace'} · ${todayShift ? `${todayShift.startTime}–${todayShift.endTime}` : 'Unscheduled'}`}
+        meta={`${today} Â· ${activeWorkspace?.name ?? 'No workspace'} Â· ${todayShift ? `${todayShift.startTime}â€“${todayShift.endTime}` : 'Unscheduled'}`}
         actions={
           <Tag tone={activeSession ? (activeSession.status === 'on_break' ? 'amber' : 'green') : 'orange'}>
             <StatusDot tone={activeSession ? (activeSession.status === 'on_break' ? 'amber' : 'green') : 'orange'} pulse />
@@ -742,7 +775,7 @@ export default function Attendance() {
               type="text"
               value={pingNote}
               onChange={(e) => setPingNote(e.target.value)}
-              placeholder="Optional quick update (e.g. Finishing bay prep)…"
+              placeholder="Optional quick update (e.g. Finishing bay prep)â€¦"
               className="min-h-[38px] flex-1 min-w-[200px] border border-rule bg-paper px-3 text-[12px] text-ink"
             />
             <button
@@ -769,8 +802,8 @@ export default function Attendance() {
       {activeSession && step === 'location' && (
         <div className="flex flex-wrap items-center justify-between gap-3 border border-green/30 bg-green/5 px-4 py-3">
           <div className="text-[13px] text-ink">
-            <span className="font-semibold">Shift in progress</span> · Clocked in at{' '}
-            <span className="font-mono">{formatClock(activeSession.clockInAt)}</span> · Break used:{' '}
+            <span className="font-semibold">Shift in progress</span> Â· Clocked in at{' '}
+            <span className="font-mono">{formatClock(activeSession.clockInAt)}</span> Â· Break used:{' '}
             <span className="font-mono">{activeSession.breakMinutes}m</span>
           </div>
           <div className="flex items-center gap-2">
@@ -849,7 +882,7 @@ export default function Attendance() {
               ) : (
                 <div className="text-right">
                   <div className="mono-label !text-[9px]">Site</div>
-                  <div className="font-mono text-[11px] text-ink">{activeWorkspace?.name ?? '—'}</div>
+                  <div className="font-mono text-[11px] text-ink">{activeWorkspace?.name ?? 'â€”'}</div>
                 </div>
               )}
             </div>
@@ -859,7 +892,7 @@ export default function Attendance() {
                 {!activeSession && memberWorkMode === 'hybrid' && (
                   <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border border-rule bg-paper-2 px-3 py-2">
                     <div>
-                      <span className="mono-label block">Hybrid Mode · Today&apos;s Location</span>
+                      <span className="mono-label block">Hybrid Mode Â· Today&apos;s Location</span>
                       <span className="font-mono text-[10px] text-muted">{hybridEligibility.label}</span>
                     </div>
                     <div className="inline-flex border border-rule bg-paper">
@@ -904,21 +937,21 @@ export default function Attendance() {
                     {intent === 'clock_in' ? (
                       <div className="space-y-2 border border-rule bg-paper-2 p-3">
                         <label className="mono-label block" htmlFor="remote-intent">
-                          What are your 1–3 focus goals for this shift?
+                          What are your 1â€“3 focus goals for this shift?
                         </label>
                         <textarea
                           id="remote-intent"
                           rows={3}
                           value={shiftIntent}
                           onChange={(e) => setShiftIntent(e.target.value)}
-                          placeholder="e.g. 1) Complete Q4 onboarding audit, 2) Clear 12 support tickets…"
+                          placeholder="e.g. 1) Complete Q4 onboarding audit, 2) Clear 12 support ticketsâ€¦"
                           className="w-full border border-rule bg-paper p-2.5 text-[13px] text-ink"
                         />
                         {actingMember?.halfDayCutoff && (
                           <div className="font-mono text-[10px] text-muted">
                             Half-day cutoff: {actingMember.halfDayCutoff}
                             {actingMember.compulsoryPeriodStart && actingMember.compulsoryPeriodEnd
-                              ? ` · Core hours: ${actingMember.compulsoryPeriodStart}–${actingMember.compulsoryPeriodEnd}`
+                              ? ` Â· Core hours: ${actingMember.compulsoryPeriodStart}â€“${actingMember.compulsoryPeriodEnd}`
                               : ''}
                           </div>
                         )}
@@ -938,7 +971,7 @@ export default function Attendance() {
                           rows={3}
                           value={wrapUpNote}
                           onChange={(e) => setWrapUpNote(e.target.value)}
-                          placeholder="Summarize what you completed this shift before clocking out…"
+                          placeholder="Summarize what you completed this shift before clocking outâ€¦"
                           className="w-full border border-rule bg-paper p-2.5 text-[13px] text-ink"
                         />
                       </div>
@@ -963,7 +996,7 @@ export default function Attendance() {
                             onClick={() => void finalizeClockOut()}
                             className="inline-flex h-10 items-center justify-center gap-2 bg-ink px-5 font-mono text-[10px] uppercase tracking-[0.08em] text-paper hover:bg-orange disabled:opacity-50"
                           >
-                            {busy ? 'Clocking out…' : 'Clock out'}
+                            {busy ? 'Clocking outâ€¦' : 'Clock out'}
                           </button>
                           <button
                             type="button"
@@ -983,7 +1016,7 @@ export default function Attendance() {
                         className="inline-flex h-11 w-full items-center justify-center gap-2 bg-ink text-sm font-medium text-paper transition-colors hover:bg-orange disabled:opacity-50"
                       >
                         {busy
-                          ? 'Submitting…'
+                          ? 'Submittingâ€¦'
                           : intent === 'clock_in'
                             ? 'Submit Kickoff & Clock In (Remote)'
                             : 'Submit Wrap-Up & Clock Out'}
@@ -1055,7 +1088,7 @@ export default function Attendance() {
                         onClick={() => void finalizeClockOut()}
                         className="inline-flex h-10 items-center justify-center gap-2 bg-ink px-5 font-mono text-[10px] uppercase tracking-[0.08em] text-paper hover:bg-orange disabled:opacity-50"
                       >
-                        {busy ? 'Clocking out…' : 'Clock out'}
+                        {busy ? 'Clocking outâ€¦' : 'Clock out'}
                       </button>
                       <button
                         type="button"
@@ -1079,7 +1112,7 @@ export default function Attendance() {
                   >
                     {busy ? (
                       <>
-                        <RefreshCw className="size-4 animate-spin" /> Checking location…
+                        <RefreshCw className="size-4 animate-spin" /> Checking locationâ€¦
                       </>
                     ) : (
                       <>
@@ -1097,7 +1130,7 @@ export default function Attendance() {
                     onClick={() => void handleVerifyLocationAndRequestKey(true)}
                     className="mt-2 inline-flex h-11 w-full items-center justify-center gap-2 border border-rule bg-paper text-[13px] font-medium text-ink transition-colors hover:border-orange hover:text-orange disabled:opacity-50"
                   >
-                    {busy ? 'Submitting…' : 'Request off-site check-in (supervisor approval)'}
+                    {busy ? 'Submittingâ€¦' : 'Request off-site check-in (supervisor approval)'}
                   </button>
                 )}
                   </>
@@ -1119,7 +1152,7 @@ export default function Attendance() {
                 </p>
                 {offsiteRequest && (
                   <p className="mt-1 border border-orange/40 bg-orange/5 px-2.5 py-1.5 font-mono text-[10px] text-orange">
-                    Off-site request · your supervisor approves it by sharing this code
+                    Off-site request Â· your supervisor approves it by sharing this code
                   </p>
                 )}
 
@@ -1194,11 +1227,11 @@ export default function Attendance() {
                         : 'cursor-not-allowed bg-paper-3 text-muted',
                     )}
                   >
-                    {busy ? 'Verifying…' : intent === 'clock_in' ? 'Confirm check-in' : 'Confirm check-out'}
+                    {busy ? 'Verifyingâ€¦' : intent === 'clock_in' ? 'Confirm check-in' : 'Confirm check-out'}
                     {intent === 'clock_in' ? <ArrowRight className="size-4" /> : <LogOut className="size-4" />}
                   </button>
                 </div>
-                <p className="mt-2 text-center text-[11px] text-muted">Works once · expires in 60 seconds</p>
+                <p className="mt-2 text-center text-[11px] text-muted">Works once Â· expires in 60 seconds</p>
                 {challengeId && (
                   <button
                     type="button"
@@ -1224,7 +1257,7 @@ export default function Attendance() {
                   {lastReceipt.intent === 'clock_in' ? 'Checked in' : 'Checked out'} at {lastReceipt.timestamp}
                 </h2>
                 <p className="mt-1 max-w-xs text-[13px] text-muted">
-                  Verified by {lastReceipt.issuer} · location recorded once.
+                  Verified by {lastReceipt.issuer} Â· location recorded once.
                 </p>
                 <div className="mt-4 grid w-full max-w-xs grid-cols-2 gap-px border border-rule bg-rule">
                   {[
@@ -1262,11 +1295,11 @@ export default function Attendance() {
         <div className="space-y-4">
           <SectionCard title="Shift details" bodyClassName="divide-y divide-rule">
             {[
-              ['Site', activeWorkspace?.name ?? '—'],
+              ['Site', activeWorkspace?.name ?? 'â€”'],
               ['Role', actingMember.title],
-              ['Shift', todayShift ? `${todayShift.startTime}–${todayShift.endTime}` : 'Unscheduled'],
+              ['Shift', todayShift ? `${todayShift.startTime}â€“${todayShift.endTime}` : 'Unscheduled'],
               ['Break', todayShift ? `${todayShift.breakMinutes} min` : `${activeSession?.breakMinutes ?? 0} min used`],
-              ['Supervisor', primaryManager?.displayName ?? '—'],
+              ['Supervisor', primaryManager?.displayName ?? 'â€”'],
             ].map(([k, v]) => (
               <div key={k} className="flex items-center justify-between px-4 py-2.5">
                 <span className="text-[12px] text-muted">{k}</span>
@@ -1289,7 +1322,7 @@ export default function Attendance() {
                       <div className="font-mono text-[10px] text-muted">{formatClock(evt.serverTimestampIso)}</div>
                       <div className="text-[12px] text-ink-2 capitalize">
                         {evt.eventType.replace(/_/g, ' ')}
-                        {typeof evt.distanceMeters === 'number' ? ` · ${Math.round(evt.distanceMeters)} m` : ''}
+                        {typeof evt.distanceMeters === 'number' ? ` Â· ${Math.round(evt.distanceMeters)} m` : ''}
                       </div>
                     </div>
                   </li>
