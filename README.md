@@ -1,4 +1,4 @@
-# CrewOS — the workforce OS for hourly crews
+<img width="1920" height="1080" alt="image" src="https://github.com/user-attachments/assets/2463d181-eaae-4852-9e8c-7063247a2517" /># CrewOS — the workforce OS for hourly crews
 
 CrewOS makes every clock-in provable. A supervisor issues a one-time
 ManagerKey PIN, the employee checks in inside the site geofence, and the shift
@@ -9,7 +9,7 @@ background tracking.
 - **Demo login:** sign in on the **Admin** tab with `demo@crewos.app` /
   `CrewOSDemo2026!`, then use the Crew / Manager / Admin switch in the
   bottom-left to tour every surface.
-- **Source:** https://github.com/glixzytechmain-create/Crewoss
+- **Source:** https://github.com/glixzytechmain-create/CrewOS
 
 ## The problem
 
