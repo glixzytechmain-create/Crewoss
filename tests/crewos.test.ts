@@ -282,6 +282,8 @@ describe('Phase 3: ManagerKey Cryptographic Negative & Positive Security Tests',
       orgId: 'org_demo',
       employeeId: 'mem_alex',
       workspaceId: 'ws_soho',
+      uid: 'uid_1',
+      attestationToken: geo.attestationToken!,
       pin: wrongPin,
       nowMs: t0 + 5000,
     });
@@ -297,6 +299,8 @@ describe('Phase 3: ManagerKey Cryptographic Negative & Positive Security Tests',
       orgId: 'org_demo',
       employeeId: 'mem_alex',
       workspaceId: 'ws_soho',
+      uid: 'uid_1',
+      attestationToken: geo.attestationToken!,
       pin: issued.pin,
       nowMs: t0 + 8000,
     });
@@ -308,6 +312,8 @@ describe('Phase 3: ManagerKey Cryptographic Negative & Positive Security Tests',
       orgId: 'org_demo',
       employeeId: 'mem_alex',
       workspaceId: 'ws_soho',
+      uid: 'uid_1',
+      attestationToken: geo.attestationToken!,
       pin: issued.pin,
       nowMs: t0 + 9000,
     });
@@ -357,6 +363,8 @@ describe('Phase 3: ManagerKey Cryptographic Negative & Positive Security Tests',
       orgId: 'org_demo',
       employeeId: 'mem_alex',
       workspaceId: 'ws_soho',
+      uid: 'u1',
+      attestationToken: geo.attestationToken!,
       pin: issued.pin,
       nowMs: t0 + 62_000,
     });
@@ -373,11 +381,11 @@ describe('Phase 3: ManagerKey Cryptographic Negative & Positive Security Tests',
     });
     if (!reissued.ok) throw new Error('Expected reissue');
     const bad = reissued.pin === '111111' ? '222222' : '111111';
-    vault.verifyEmployeePin({ challengeId: ch.challenge.challengeId, orgId: 'org_demo', employeeId: 'mem_alex', workspaceId: 'ws_soho', pin: bad, nowMs: t0 + 64_000 });
-    vault.verifyEmployeePin({ challengeId: ch.challenge.challengeId, orgId: 'org_demo', employeeId: 'mem_alex', workspaceId: 'ws_soho', pin: bad, nowMs: t0 + 65_000 });
-    vault.verifyEmployeePin({ challengeId: ch.challenge.challengeId, orgId: 'org_demo', employeeId: 'mem_alex', workspaceId: 'ws_soho', pin: bad, nowMs: t0 + 66_000 });
-    vault.verifyEmployeePin({ challengeId: ch.challenge.challengeId, orgId: 'org_demo', employeeId: 'mem_alex', workspaceId: 'ws_soho', pin: bad, nowMs: t0 + 67_000 });
-    const fifth = vault.verifyEmployeePin({ challengeId: ch.challenge.challengeId, orgId: 'org_demo', employeeId: 'mem_alex', workspaceId: 'ws_soho', pin: bad, nowMs: t0 + 68_000 });
+    vault.verifyEmployeePin({ challengeId: ch.challenge.challengeId, orgId: 'org_demo', employeeId: 'mem_alex', workspaceId: 'ws_soho', uid: 'u1', attestationToken: geo.attestationToken!, pin: bad, nowMs: t0 + 64_000 });
+    vault.verifyEmployeePin({ challengeId: ch.challenge.challengeId, orgId: 'org_demo', employeeId: 'mem_alex', workspaceId: 'ws_soho', uid: 'u1', attestationToken: geo.attestationToken!, pin: bad, nowMs: t0 + 65_000 });
+    vault.verifyEmployeePin({ challengeId: ch.challenge.challengeId, orgId: 'org_demo', employeeId: 'mem_alex', workspaceId: 'ws_soho', uid: 'u1', attestationToken: geo.attestationToken!, pin: bad, nowMs: t0 + 66_000 });
+    vault.verifyEmployeePin({ challengeId: ch.challenge.challengeId, orgId: 'org_demo', employeeId: 'mem_alex', workspaceId: 'ws_soho', uid: 'u1', attestationToken: geo.attestationToken!, pin: bad, nowMs: t0 + 67_000 });
+    const fifth = vault.verifyEmployeePin({ challengeId: ch.challenge.challengeId, orgId: 'org_demo', employeeId: 'mem_alex', workspaceId: 'ws_soho', uid: 'u1', attestationToken: geo.attestationToken!, pin: bad, nowMs: t0 + 68_000 });
     expect(fifth.ok).toBe(false);
     if (!fifth.ok) expect(fifth.code).toBe('ATTEMPTS_EXHAUSTED');
 
@@ -396,6 +404,110 @@ describe('Phase 3: ManagerKey Cryptographic Negative & Positive Security Tests',
     });
     expect(duringCooldown.ok).toBe(false);
     if (!duringCooldown.ok) expect(duringCooldown.code).toBe('COOLDOWN_ACTIVE');
+  });
+
+  it('re-verifies fresh location at PIN submit and rejects missing/stale attestations', () => {
+    const vault = new ManagerKeyVault();
+    const t0 = 1_700_000_000_000;
+    const geo = vault.verifyLocationAndSign({
+      uid: 'u1',
+      orgId: 'org_demo',
+      employeeId: 'mem_alex',
+      workspaceId: 'ws_soho',
+      assignedWorkspaceIds: ['ws_soho'],
+      zones: SOHO_ZONES,
+      observation: { lat: 40.7216, lng: -73.9985, accuracyMeters: 10, observedAtMs: t0 },
+      nowMs: t0,
+    });
+    expect(geo.allowed).toBe(true);
+    const ch = vault.createChallenge({
+      uid: 'u1',
+      orgId: 'org_demo',
+      employeeId: 'mem_alex',
+      workspaceId: 'ws_soho',
+      intent: 'clock_in',
+      primaryManagerId: 'mem_mgr_maya',
+      backupManagerIds: [],
+      attestationToken: geo.attestationToken!,
+      idempotencyKey: 'idem_reverify',
+      nowMs: t0,
+    });
+    if (!ch.ok) throw new Error('Expected challenge');
+    const issued = vault.issuePinForManager({
+      challengeId: ch.challenge.challengeId,
+      orgId: 'org_demo',
+      actingManagerId: 'mem_mgr_maya',
+      currentEligibleManagerIds: ['mem_mgr_maya'],
+      nowMs: t0 + 1000,
+    });
+    if (!issued.ok) throw new Error('Expected pin');
+
+    // Missing attestation is rejected before any PIN attempt is consumed.
+    const missing = vault.verifyEmployeePin({
+      challengeId: ch.challenge.challengeId,
+      orgId: 'org_demo',
+      employeeId: 'mem_alex',
+      workspaceId: 'ws_soho',
+      uid: 'u1',
+      attestationToken: '',
+      pin: issued.pin,
+      nowMs: t0 + 2000,
+    });
+    expect(missing.ok).toBe(false);
+    if (!missing.ok) expect(missing.code).toBe('LOCATION_REQUIRED');
+
+    // A fresh PIN cannot be completed with an attestation older than the freshness window.
+    const reissue = vault.issuePinForManager({
+      challengeId: ch.challenge.challengeId,
+      orgId: 'org_demo',
+      actingManagerId: 'mem_mgr_maya',
+      currentEligibleManagerIds: ['mem_mgr_maya'],
+      nowMs: t0 + 91_000,
+    });
+    if (!reissue.ok) throw new Error('Expected reissue');
+    const stale = vault.verifyEmployeePin({
+      challengeId: ch.challenge.challengeId,
+      orgId: 'org_demo',
+      employeeId: 'mem_alex',
+      workspaceId: 'ws_soho',
+      uid: 'u1',
+      attestationToken: geo.attestationToken!,
+      pin: reissue.pin,
+      nowMs: t0 + 92_000,
+    });
+    expect(stale.ok).toBe(false);
+    if (!stale.ok) expect(stale.code).toBe('STALE_LOCATION');
+
+    // A fresh, correctly bound attestation succeeds.
+    const fresh = vault.verifyLocationAndSign({
+      uid: 'u1',
+      orgId: 'org_demo',
+      employeeId: 'mem_alex',
+      workspaceId: 'ws_soho',
+      assignedWorkspaceIds: ['ws_soho'],
+      zones: SOHO_ZONES,
+      observation: { lat: 40.7216, lng: -73.9985, accuracyMeters: 10, observedAtMs: t0 + 92_500 },
+      nowMs: t0 + 93_000,
+    });
+    const reissue2 = vault.issuePinForManager({
+      challengeId: ch.challenge.challengeId,
+      orgId: 'org_demo',
+      actingManagerId: 'mem_mgr_maya',
+      currentEligibleManagerIds: ['mem_mgr_maya'],
+      nowMs: t0 + 94_000,
+    });
+    if (!reissue2.ok) throw new Error('Expected reissue 2');
+    const okRes = vault.verifyEmployeePin({
+      challengeId: ch.challenge.challengeId,
+      orgId: 'org_demo',
+      employeeId: 'mem_alex',
+      workspaceId: 'ws_soho',
+      uid: 'u1',
+      attestationToken: fresh.attestationToken!,
+      pin: reissue2.pin,
+      nowMs: t0 + 95_000,
+    });
+    expect(okRes.ok).toBe(true);
   });
 });
 

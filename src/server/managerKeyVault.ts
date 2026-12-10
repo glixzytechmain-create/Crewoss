@@ -1,6 +1,6 @@
 ﻿import crypto from 'node:crypto';
 import type { GeofenceZone } from '../types/crewos';
-import { evaluateGeofenceObservation, type LocationObservation } from '../lib/geofence';
+import { evaluateGeofenceObservation, MAX_LOCATION_AGE_MS, type LocationObservation } from '../lib/geofence';
 import { getAdminFirestore } from './firebaseAdmin';
 
 const EPHEMERAL_FALLBACK_SECRET = crypto.randomBytes(32).toString('hex');
@@ -396,6 +396,8 @@ export class ManagerKeyVault {
     orgId: string;
     employeeId: string;
     workspaceId: string;
+    uid: string;
+    attestationToken: string;
     pin: string;
     nowMs?: number;
   }):
@@ -436,6 +438,57 @@ export class ManagerKeyVault {
       return { ok: false, statusCode: 410, code: 'PIN_EXPIRED', error: 'ManagerKey PIN expired (60s limit). Ask your supervisor to issue a fresh PIN.' };
     }
 
+    // Re-verify a fresh, server-signed location attestation at the moment the PIN
+    // is submitted. This closes the stale-challenge bypass where a request created
+    // earlier (from a different location) could be completed later from anywhere.
+    const freshAttestation = this.verifyGeofenceAttestation(String(params.attestationToken || ''), nowMs);
+    if (!freshAttestation.valid) {
+      return {
+        ok: false,
+        statusCode: 400,
+        code: 'LOCATION_REQUIRED',
+        error: `Fresh location verification required: ${freshAttestation.reason}`,
+      };
+    }
+    const freshLocation = freshAttestation.payload;
+    if (
+      freshLocation.uid !== params.uid ||
+      freshLocation.orgId !== challenge.orgId ||
+      freshLocation.employeeId !== challenge.employeeId ||
+      freshLocation.workspaceId !== challenge.workspaceId
+    ) {
+      return {
+        ok: false,
+        statusCode: 403,
+        code: 'FORGED_BINDING',
+        error: 'Location attestation does not match this employee, workspace, or organization.',
+      };
+    }
+    if (nowMs - freshLocation.issuedAtMs > MAX_LOCATION_AGE_MS) {
+      return {
+        ok: false,
+        statusCode: 400,
+        code: 'STALE_LOCATION',
+        error: 'Location reading is stale. Capture a fresh location and try again.',
+      };
+    }
+    if ((freshLocation.offsite === true) !== (challenge.offsite === true)) {
+      return {
+        ok: false,
+        statusCode: 409,
+        code: 'OFFSITE_MISMATCH',
+        error: 'Check-in mode changed since your request was approved. Ask your supervisor to issue a fresh PIN.',
+      };
+    }
+
+    // Adopt the freshly verified location so the recorded session distance and
+    // accuracy reflect this exact moment, not the original request.
+    challenge.distanceMeters = freshLocation.distanceMeters;
+    challenge.accuracyMeters = freshLocation.accuracyMeters;
+    challenge.matchedZoneId = freshLocation.matchedZoneId;
+    challenge.matchedZoneName = freshLocation.matchedZoneName;
+    challenge.offsite = freshLocation.offsite === true;
+
     const sanitizedPin = String(params.pin || '').trim();
     if (!/^\d{6}$/.test(sanitizedPin)) {
       return { ok: false, statusCode: 400, code: 'INVALID_PIN_FORMAT', error: 'Enter a valid 6-digit ManagerKey PIN.' };
@@ -455,7 +508,7 @@ export class ManagerKeyVault {
           ok: false,
           statusCode: 429,
           code: 'ATTEMPTS_EXHAUSTED',
-          error: 'Incorrect PIN. Maximum attempts reached â€” challenge locked for 30 seconds.',
+          error: 'Incorrect PIN. Maximum attempts reached — challenge locked for 30 seconds.',
           attemptsRemaining: 0,
         };
       }

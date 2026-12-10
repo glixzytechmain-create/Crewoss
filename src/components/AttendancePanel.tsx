@@ -289,6 +289,7 @@ export function AttendancePanel() {
         accuracyMeters: chData.accuracyMeters,
         matchedZoneName: chData.matchedZoneName,
         offsite: chData.offsite === true,
+        attestationToken: data.attestationToken,
         challengeId: chData.challengeId,
         lastPoint: { lat: obs.lat, lng: obs.lng, inside: chData.offsite !== true, label },
       });
@@ -356,6 +357,11 @@ export function AttendancePanel() {
     e.preventDefault();
     const challengeId = myPendingChallenge?.id || verification.challengeId;
     if (!challengeId) return;
+    if (!verification.attestationToken) {
+      setPinError('Re-verify your location before entering a PIN.');
+      pushToast('error', 'Capture a fresh location before verifying the PIN.');
+      return;
+    }
 
     setSubmittingPin(true);
     setPinError(null);
@@ -370,6 +376,7 @@ export function AttendancePanel() {
           employeeId: actingMember.id,
           workspaceId: myPendingChallenge?.workspaceId || activeWorkspaceId,
           pin: pinInput.trim(),
+          attestationToken: verification.attestationToken,
         }),
       });
       const data = await resp.json();
@@ -545,15 +552,15 @@ export function AttendancePanel() {
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <p className="text-xs font-medium text-teal-700 dark:text-teal-400">
-            Foreground Attendance Â· Zero Continuous Tracking
+            Foreground Attendance · Zero Continuous Tracking
           </p>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white mt-0.5">
             ManagerKey Check-In
           </h1>
           <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
             Signed in as <span className="font-medium text-slate-900 dark:text-slate-200">{actingMember.displayName}</span>
-            {' Â· '}Supervisor: {primaryManager?.displayName || 'Assigned Manager'}
-            {backupManagers.length > 0 && ` Â· Backup: ${backupManagers.map((m) => m?.displayName).join(', ')}`}
+            {' · '}Supervisor: {primaryManager?.displayName || 'Assigned Manager'}
+            {backupManagers.length > 0 && ` · Backup: ${backupManagers.map((m) => m?.displayName).join(', ')}`}
           </p>
         </div>
 
@@ -613,13 +620,13 @@ export function AttendancePanel() {
                   <CheckCircle2 className="w-6 h-6 text-emerald-700 dark:text-emerald-400 shrink-0" />
                   <div>
                     <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                      {activeSession.status === 'on_break' ? 'Currently On Break' : 'Checked In Â· Verified Shift Active'}
+                      {activeSession.status === 'on_break' ? 'Currently On Break' : 'Checked In · Verified Shift Active'}
                     </h2>
                     <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5 font-mono">
                       Clock-in: {new Date(activeSession.clockInAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                      {' Â· '}
+                      {' · '}
                       {workspaces.find((w) => w.id === activeSession.workspaceId)?.name || activeSession.workspaceId}
-                      {' Â· '}
+                      {' · '}
                       Break: {activeSession.breakMinutes}m
                     </p>
                   </div>
@@ -696,8 +703,8 @@ export function AttendancePanel() {
                   <Clock className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
                   {todayShift ? (
                     <span>
-                      Todayâ€™s Shift: <strong className="text-slate-900 dark:text-white">{todayShift.title}</strong> Â·{' '}
-                      <span className="font-mono">{todayShift.startTime}â€“{todayShift.endTime}</span>
+                      Today’s Shift: <strong className="text-slate-900 dark:text-white">{todayShift.title}</strong> ·{' '}
+                      <span className="font-mono">{todayShift.startTime}–{todayShift.endTime}</span>
                     </span>
                   ) : (
                     <span>No published shift scheduled today (ad-hoc check-in permitted by workspace policy)</span>
@@ -759,7 +766,7 @@ export function AttendancePanel() {
                       <MapPin className="w-4 h-4 text-teal-500 shrink-0 mt-0.5" />
                       <div>
                         <p className="font-semibold text-slate-800 dark:text-slate-200">
-                          Strict Geofence PIN Gate Â·{' '}
+                          Strict Geofence PIN Gate ·{' '}
                           <span className="font-mono text-teal-600 dark:text-teal-400">
                             {activeWorkspace.geofences
                               .filter((g) => g.active)
@@ -783,7 +790,7 @@ export function AttendancePanel() {
                       <ShieldAlert className="w-5 h-5 text-red-700 dark:text-red-400 shrink-0 mt-0.5" />
                       <div className="space-y-1 text-xs">
                         <div className="font-semibold text-red-900 dark:text-red-200">
-                          Check-In Denied Â· {verification.code || 'POLICY_BLOCKED'}
+                          Check-In Denied · {verification.code || 'POLICY_BLOCKED'}
                         </div>
                         <p className="text-red-800 dark:text-red-300">{verification.message}</p>
                         {verification.canRequestOffsite && (
@@ -817,7 +824,7 @@ export function AttendancePanel() {
                           Enter 6-Digit ManagerKey PIN
                         </h3>
                         <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
-                          Challenge <span className="font-mono">{activeChallengeId}</span> Â· Ask{' '}
+                          Challenge <span className="font-mono">{activeChallengeId}</span> · Ask{' '}
                           <strong>{primaryManager?.displayName || 'your assigned supervisor'}</strong> for the live
                           one-time PIN from their authenticated CrewOS inbox.
                         </p>
@@ -874,7 +881,7 @@ export function AttendancePanel() {
                     <div className="space-y-0.5">
                       <div className="font-semibold text-slate-900 dark:text-slate-100">
                         {ev.eventType.replace(/_/g, ' ')}
-                        {' Â· '}
+                        {' · '}
                         <span className="font-normal text-slate-500">
                           {workspaces.find((w) => w.id === ev.workspaceId)?.code || ev.workspaceId}
                         </span>

@@ -1,7 +1,7 @@
-# CrewOS — Submission Guide (Devpost / Pitch)
+# CrewOS — Project Overview & Technical Guide
 
-This document contains the complete submission narrative, project description,
-AI disclosure, architecture details, and verification links for CrewOS.
+This document contains the complete product narrative, architecture details,
+AI disclosure, and verification links for CrewOS.
 
 ---
 
@@ -57,13 +57,13 @@ CrewOS provides one source of truth across three tailored surfaces:
 
 ## 5. How We Built It
 - **Frontend & Testing/Debugging:** React 19, Vite, Tailwind v4, React Router v7, Radix UI primitives,
-  Recharts, TanStack Query, and Zustand. Developed and debugged with assistance from **DeepSeek v4.1 Flash**.
+  Recharts, TanStack Query, and Zustand.
 - **Backend & API:** Express 5 running on Google Cloud Run, with `firebase-admin`
   for server-side session verification and Firestore access.
 - **Database & Auth:** Firebase Auth (email/password, workspace login) and
   Firestore (multi-tenant orgs under `orgs/{orgId}/...`). Security rules enforce
   cross-tenant isolation and protect the server-only ManagerKey vault.
-- **AI Integration:** Google Gemini (`gemini-4-hydrogen`) via `@google/genai`,
+- **AI Integration:** Google Gemini (`gemini-3.5-flash`) via `@google/genai`,
   called server-side only with strict JSON schemas and a deterministic fallback
   engine.
 - **Cross-Platform:** The same web codebase is packaged for Android via Capacitor
@@ -73,7 +73,7 @@ CrewOS provides one source of truth across three tailored surfaces:
 
 ## 6. AI Disclosure & Real I/O
 CrewOS uses Gemini strictly server-side for product intelligence. The model never accesses raw tenant
-data directly and never performs state mutations without human confirmation. Additionally, **DeepSeek v4.1 Flash** was utilized for frontend development, testing, and debugging.
+data directly and never performs state mutations without human confirmation.
 
 ### Endpoints & Guardrails
 - **`POST /api/ai/shift-brief`**: Synthesises roster, attendance, leave, tasks,
@@ -143,10 +143,9 @@ and zero hallucinated numbers.
 ---
 
 ## 9. Team Members & Roles
-- **Manaal Pervaiz** (@manaal6) — Frontend Architecture, Testing & Debugging (assisted by **DeepSeek v4.1 Flash**)
-- **Pratyush** (@glixzytechmain) — Backend Systems, API & Security
-- **Ashrika Ghimire** (@ashrikaalr) — Demo, Walkthrough & Presentation
-- **Avash Gupta** (@avashguptanepali) — Demo, Walkthrough & Presentation
+- **Manaal Pervaiz** (@manaal6) — Team Leader, Frontend Architecture, Backend Security Improvements, Deep Testing, Demo Production & Submission Lead
+- **Pratyush** (@glixzytechmain) — Backend Systems, Express API & Cybersecurity
+- **Ashrika Ghimire** (@ashrikaalr) — Demo Walkthrough & Presentation Support
 
 ---
 
@@ -160,6 +159,6 @@ and zero hallucinated numbers.
 ## 11. Built With
 - **Languages & Frameworks:** TypeScript, React 19, Vite, Tailwind v4, Express 5
 - **Cloud & Database:** Firebase Auth, Firestore, Google Cloud Run, Firebase Hosting
-- **AI & Models:** Google Gemini (`gemini-4-hydrogen`) for product intelligence, **DeepSeek v4.1 Flash** for frontend development, testing, and debugging.
+- **AI & Models:** Google Gemini (`gemini-3.5-flash`) for product intelligence.
 - **UI & Libraries:** Radix UI, Recharts, TanStack Query, Zustand, Lucide Icons,
   Capacitor, Electron

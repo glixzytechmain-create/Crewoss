@@ -4,6 +4,7 @@ import { useCrewOS } from '../context/CrewOSContext';
 import { getAuthHeader } from '../lib/firebase';
 import { getTodayIso } from '../lib/dates';
 import type { ShiftBriefResponse } from '../types/crewos';
+import { sanitizeSuggestedActions } from '../lib/sanitizeBrief';
 
 export function CrewCopilotPanel() {
   const {
@@ -262,22 +263,24 @@ export function CrewCopilotPanel() {
             </div>
           </div>
 
-          <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-            <h3 className="text-xs font-bold text-slate-900 dark:text-white">
-              Suggested Actions (Draft-Only · Human Confirmation Required)
-            </h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {brief.suggestedActions.map((act, idx) => (
-                <div
-                  key={idx}
-                  className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 space-y-1"
-                >
-                  <div className="text-xs font-semibold text-slate-900 dark:text-white">{act.title}</div>
-                  <p className="text-xs text-slate-600 dark:text-slate-400">{act.detail}</p>
-                </div>
-              ))}
+          {sanitizeSuggestedActions(brief.suggestedActions).length > 0 && (
+            <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <h3 className="text-xs font-bold text-slate-900 dark:text-white">
+                Suggested Actions (Draft-Only · Human Confirmation Required)
+              </h3>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {sanitizeSuggestedActions(brief.suggestedActions).map((act, idx) => (
+                  <div
+                    key={idx}
+                    className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 space-y-1"
+                  >
+                    <div className="text-xs font-semibold text-slate-900 dark:text-white">{act.title}</div>
+                    <p className="text-xs text-slate-600 dark:text-slate-400">{act.detail}</p>
+                  </div>
+                ))}
+              </div>
             </div>
-          </div>
+          )}
 
           <div className="text-[11px] font-mono text-slate-500 pt-1">
             Reconciled Evidence Refs: {brief.evidenceRefs.join(' · ')}

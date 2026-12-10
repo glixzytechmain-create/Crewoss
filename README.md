@@ -84,7 +84,7 @@ React 19 + Vite + Tailwind v4 (lazy routes)
         │ Firebase Auth (email/password, workspace login)
         │ Firestore real-time listeners (multi-tenant orgs)
         ▼
-Express API (server.ts)  ──►  Gemini (gemini-4-hydrogen, server-side)
+Express API (server.ts)  ──►  Gemini (gemini-3.5-flash, server-side)
   • /api/ai/*                 • structured JSON + deterministic fallback
   • /api/managerkey/*         • server-held challenges, cooldowns, idempotency
   • /api/attendance/*         • server-authoritative geofence (Haversine)
@@ -175,10 +175,9 @@ tests/              API, security, and rules tests
 
 ## Team Members & Roles
 
-- **Manaal Pervaiz** (@manaal6) — Frontend Architecture, Testing & Debugging
-- **Pratyush** (@glixzytechmain) — Backend Systems, API & Security
-- **Ashrika Ghimire** (@ashrikaalr) — Demo, Walkthrough & Presentation
-- **Avash Gupta** (@avashguptanepali) — Demo, Walkthrough & Presentation
+- **Manaal Pervaiz** (@manaal6) — Team Leader, Frontend Architecture, Backend Security Improvements, Deep Testing, Demo Production & Submission Lead
+- **Pratyush** (@glixzytechmain) — Backend Systems, Express API & Cybersecurity
+- **Ashrika Ghimire** (@ashrikaalr) — Demo Walkthrough & Presentation Support
 
 Third-party libraries are listed in `package.json`.
 

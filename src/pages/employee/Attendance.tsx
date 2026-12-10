@@ -49,9 +49,9 @@ function getInitials(name: string): string {
 }
 
 function formatClock(iso?: string): string {
-  if (!iso) return 'â€”'
+  if (!iso) return '—'
   const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return 'â€”'
+  if (Number.isNaN(d.getTime())) return '—'
   return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
 }
 
@@ -450,19 +450,73 @@ export default function Attendance() {
     setBusy(true)
     setError(null)
 
-    const accuracyNow = geoResult?.accuracyMeters ?? coords?.accuracy
-
     try {
       const headers = await getAuthHeader()
+      const currentOrgId = org?.id ?? actingMember.orgId
+
+      // Re-read and re-verify location at the exact moment of PIN submission.
+      // The server accepts only a fresh, signed attestation, so a check-in cannot
+      // be completed from a different location than the one being verified.
+      const pos = await new Promise<GeolocationPosition>((resolve, reject) => {
+        if (!navigator.geolocation) {
+          reject(new Error('Geolocation is not supported by this browser.'))
+          return
+        }
+        navigator.geolocation.getCurrentPosition(resolve, reject, {
+          enableHighAccuracy: true,
+          timeout: 12000,
+          maximumAge: 0,
+        })
+      })
+      const freshAccuracy = Math.round(pos.coords.accuracy || 25)
+      const geoRes = await fetch('/api/attendance/verify-geofence', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...headers },
+        body: JSON.stringify({
+          orgId: currentOrgId,
+          employeeId: actingMember.id,
+          workspaceId: activeWorkspace.id,
+          assignedWorkspaceIds: actingMember.workspaceIds ?? [],
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+          accuracyMeters: freshAccuracy,
+          observedAtMs: pos.timestamp || Date.now(),
+          zones: activeWorkspace.geofences ?? [],
+          requestOffsite: offsiteRequest,
+        }),
+      })
+      const geoJson = await geoRes.json()
+      if (!geoRes.ok || !geoJson.allowed) {
+        setGeoResult({
+          inside: false,
+          distanceMeters: geoJson.distanceMeters ?? 0,
+          reason: geoJson.reason || geoJson.error || 'Outside workspace geofence.',
+        })
+        setError(geoJson.reason || geoJson.error || 'You appear to be outside the workspace perimeter. Move on-site and try again.')
+        setStep('location')
+        setBusy(false)
+        return
+      }
+      setGeoResult({
+        inside: true,
+        distanceMeters: geoJson.distanceMeters,
+        accuracyMeters: freshAccuracy,
+        matchedZoneId: geoJson.matchedZone?.id,
+        matchedZoneName: geoJson.matchedZone?.name,
+        attestationToken: geoJson.attestationToken,
+        offsite: geoJson.offsite === true,
+      })
+
       const res = await fetch('/api/managerkey/verify-pin', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...headers },
         body: JSON.stringify({
           challengeId,
-          orgId: org?.id ?? actingMember.orgId,
+          orgId: currentOrgId,
           employeeId: actingMember.id,
           workspaceId: activeWorkspace.id,
           pin,
+          attestationToken: geoJson.attestationToken,
         }),
       })
       const json = await res.json()
@@ -477,7 +531,7 @@ export default function Attendance() {
         })
         if (res.status === 423 || nextLeft === 0) {
           setLockedLeft(30)
-          setError('Incorrect PIN. Locked out for 30s â€” request a fresh ManagerKey.')
+          setError('Incorrect PIN. Locked out for 30s — request a fresh ManagerKey.')
         } else {
           setError(json.error || `Incorrect ManagerKey (${nextLeft} attempts left).`)
         }
@@ -487,41 +541,44 @@ export default function Attendance() {
 
       await updateManagerKeyRequest(challengeId, { status: 'verified' })
 
-      const nowIso = new Date().toISOString()
+      const nowIso = json.serverTimestampIso || new Date().toISOString()
+      const verifiedDistance = json.distanceMeters ?? geoJson.distanceMeters
+      const verifiedAccuracy = json.accuracyMeters ?? freshAccuracy
+      const verifiedOffsite = json.offsite === true
       if (intent === 'clock_in') {
         const sessionId = `sess_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
         await createAttendanceSession({
           id: sessionId,
-          orgId: org?.id ?? actingMember.orgId,
+          orgId: currentOrgId,
           employeeId: actingMember.id,
           workspaceId: activeWorkspace.id,
           shiftId: todayShift?.id,
-          matchedZoneId: geoResult?.matchedZoneId,
+          matchedZoneId: json.matchedZoneId ?? geoJson.matchedZone?.id,
           status: 'checked_in',
           clockInAt: nowIso,
           breakMinutes: 0,
           verificationMethod: 'managerkey_pin',
-          verifiedByManagerId: primaryManager?.id,
+          verifiedByManagerId: json.verifiedByManagerId ?? primaryManager?.id,
           workMode: 'onsite',
           dayClassification: getWindowStatus().isHalfDay ? 'half_day' : 'full_day',
-          distanceMeters: geoResult?.distanceMeters,
-          accuracyMeters: accuracyNow,
+          distanceMeters: verifiedDistance,
+          accuracyMeters: verifiedAccuracy,
         })
         await recordAttendanceEvent({
           sessionId,
           employeeId: actingMember.id,
           workspaceId: activeWorkspace.id,
           eventType: 'clock_in',
-          ...(offsiteRequest ? { reason: 'Manager-approved off-site check-in' } : {}),
-          distanceMeters: geoResult?.distanceMeters,
-          accuracyMeters: accuracyNow,
+          ...(verifiedOffsite ? { reason: 'Manager-approved off-site check-in' } : {}),
+          distanceMeters: verifiedDistance,
+          accuracyMeters: verifiedAccuracy,
           serverTimestampIso: nowIso,
         })
         setLastReceipt({
           eventId: sessionId.slice(0, 8).toUpperCase(),
-          site: offsiteRequest ? `${activeWorkspace.name} (Off-site)` : activeWorkspace.name,
+          site: verifiedOffsite ? `${activeWorkspace.name} (Off-site)` : activeWorkspace.name,
           issuer: primaryManager?.displayName ?? 'Supervisor',
-          distance: `${Math.round(geoResult?.distanceMeters ?? 0)} m`,
+          distance: `${Math.round(verifiedDistance ?? 0)} m`,
           timestamp: formatClock(nowIso),
           intent: 'clock_in',
         })
@@ -535,15 +592,15 @@ export default function Attendance() {
           employeeId: actingMember.id,
           workspaceId: activeWorkspace.id,
           eventType: 'clock_out',
-          distanceMeters: geoResult?.distanceMeters,
-          accuracyMeters: accuracyNow,
+          distanceMeters: verifiedDistance,
+          accuracyMeters: verifiedAccuracy,
           serverTimestampIso: nowIso,
         })
         setLastReceipt({
           eventId: activeSession.id.slice(0, 8).toUpperCase(),
           site: activeWorkspace.name,
           issuer: primaryManager?.displayName ?? 'Supervisor',
-          distance: `${Math.round(geoResult?.distanceMeters ?? 0)} m`,
+          distance: `${Math.round(verifiedDistance ?? 0)} m`,
           timestamp: formatClock(nowIso),
           intent: 'clock_out',
         })
@@ -744,7 +801,7 @@ export default function Attendance() {
       <PageHeader
         eyebrow="Attendance"
         title={activeSession ? 'Active Shift & Check-out' : 'Check in'}
-        meta={`${today} Â· ${activeWorkspace?.name ?? 'No workspace'} Â· ${todayShift ? `${todayShift.startTime}â€“${todayShift.endTime}` : 'Unscheduled'}`}
+        meta={`${today} · ${activeWorkspace?.name ?? 'No workspace'} · ${todayShift ? `${todayShift.startTime}–${todayShift.endTime}` : 'Unscheduled'}`}
         actions={
           <Tag tone={activeSession ? (activeSession.status === 'on_break' ? 'amber' : 'green') : 'orange'}>
             <StatusDot tone={activeSession ? (activeSession.status === 'on_break' ? 'amber' : 'green') : 'orange'} pulse />
@@ -775,7 +832,7 @@ export default function Attendance() {
               type="text"
               value={pingNote}
               onChange={(e) => setPingNote(e.target.value)}
-              placeholder="Optional quick update (e.g. Finishing bay prep)â€¦"
+              placeholder="Optional quick update (e.g. Finishing bay prep)…"
               className="min-h-[38px] flex-1 min-w-[200px] border border-rule bg-paper px-3 text-[12px] text-ink"
             />
             <button
@@ -802,8 +859,8 @@ export default function Attendance() {
       {activeSession && step === 'location' && (
         <div className="flex flex-wrap items-center justify-between gap-3 border border-green/30 bg-green/5 px-4 py-3">
           <div className="text-[13px] text-ink">
-            <span className="font-semibold">Shift in progress</span> Â· Clocked in at{' '}
-            <span className="font-mono">{formatClock(activeSession.clockInAt)}</span> Â· Break used:{' '}
+            <span className="font-semibold">Shift in progress</span> · Clocked in at{' '}
+            <span className="font-mono">{formatClock(activeSession.clockInAt)}</span> · Break used:{' '}
             <span className="font-mono">{activeSession.breakMinutes}m</span>
           </div>
           <div className="flex items-center gap-2">
@@ -882,7 +939,7 @@ export default function Attendance() {
               ) : (
                 <div className="text-right">
                   <div className="mono-label !text-[9px]">Site</div>
-                  <div className="font-mono text-[11px] text-ink">{activeWorkspace?.name ?? 'â€”'}</div>
+                  <div className="font-mono text-[11px] text-ink">{activeWorkspace?.name ?? '—'}</div>
                 </div>
               )}
             </div>
@@ -892,7 +949,7 @@ export default function Attendance() {
                 {!activeSession && memberWorkMode === 'hybrid' && (
                   <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border border-rule bg-paper-2 px-3 py-2">
                     <div>
-                      <span className="mono-label block">Hybrid Mode Â· Today&apos;s Location</span>
+                      <span className="mono-label block">Hybrid Mode · Today&apos;s Location</span>
                       <span className="font-mono text-[10px] text-muted">{hybridEligibility.label}</span>
                     </div>
                     <div className="inline-flex border border-rule bg-paper">
@@ -937,21 +994,21 @@ export default function Attendance() {
                     {intent === 'clock_in' ? (
                       <div className="space-y-2 border border-rule bg-paper-2 p-3">
                         <label className="mono-label block" htmlFor="remote-intent">
-                          What are your 1â€“3 focus goals for this shift?
+                          What are your 1–3 focus goals for this shift?
                         </label>
                         <textarea
                           id="remote-intent"
                           rows={3}
                           value={shiftIntent}
                           onChange={(e) => setShiftIntent(e.target.value)}
-                          placeholder="e.g. 1) Complete Q4 onboarding audit, 2) Clear 12 support ticketsâ€¦"
+                          placeholder="e.g. 1) Complete Q4 onboarding audit, 2) Clear 12 support tickets…"
                           className="w-full border border-rule bg-paper p-2.5 text-[13px] text-ink"
                         />
                         {actingMember?.halfDayCutoff && (
                           <div className="font-mono text-[10px] text-muted">
                             Half-day cutoff: {actingMember.halfDayCutoff}
                             {actingMember.compulsoryPeriodStart && actingMember.compulsoryPeriodEnd
-                              ? ` Â· Core hours: ${actingMember.compulsoryPeriodStart}â€“${actingMember.compulsoryPeriodEnd}`
+                              ? ` · Core hours: ${actingMember.compulsoryPeriodStart}–${actingMember.compulsoryPeriodEnd}`
                               : ''}
                           </div>
                         )}
@@ -971,7 +1028,7 @@ export default function Attendance() {
                           rows={3}
                           value={wrapUpNote}
                           onChange={(e) => setWrapUpNote(e.target.value)}
-                          placeholder="Summarize what you completed this shift before clocking outâ€¦"
+                          placeholder="Summarize what you completed this shift before clocking out…"
                           className="w-full border border-rule bg-paper p-2.5 text-[13px] text-ink"
                         />
                       </div>
@@ -996,7 +1053,7 @@ export default function Attendance() {
                             onClick={() => void finalizeClockOut()}
                             className="inline-flex h-10 items-center justify-center gap-2 bg-ink px-5 font-mono text-[10px] uppercase tracking-[0.08em] text-paper hover:bg-orange disabled:opacity-50"
                           >
-                            {busy ? 'Clocking outâ€¦' : 'Clock out'}
+                            {busy ? 'Clocking out…' : 'Clock out'}
                           </button>
                           <button
                             type="button"
@@ -1016,7 +1073,7 @@ export default function Attendance() {
                         className="inline-flex h-11 w-full items-center justify-center gap-2 bg-ink text-sm font-medium text-paper transition-colors hover:bg-orange disabled:opacity-50"
                       >
                         {busy
-                          ? 'Submittingâ€¦'
+                          ? 'Submitting…'
                           : intent === 'clock_in'
                             ? 'Submit Kickoff & Clock In (Remote)'
                             : 'Submit Wrap-Up & Clock Out'}
@@ -1088,7 +1145,7 @@ export default function Attendance() {
                         onClick={() => void finalizeClockOut()}
                         className="inline-flex h-10 items-center justify-center gap-2 bg-ink px-5 font-mono text-[10px] uppercase tracking-[0.08em] text-paper hover:bg-orange disabled:opacity-50"
                       >
-                        {busy ? 'Clocking outâ€¦' : 'Clock out'}
+                        {busy ? 'Clocking out…' : 'Clock out'}
                       </button>
                       <button
                         type="button"
@@ -1112,7 +1169,7 @@ export default function Attendance() {
                   >
                     {busy ? (
                       <>
-                        <RefreshCw className="size-4 animate-spin" /> Checking locationâ€¦
+                        <RefreshCw className="size-4 animate-spin" /> Checking location…
                       </>
                     ) : (
                       <>
@@ -1130,7 +1187,7 @@ export default function Attendance() {
                     onClick={() => void handleVerifyLocationAndRequestKey(true)}
                     className="mt-2 inline-flex h-11 w-full items-center justify-center gap-2 border border-rule bg-paper text-[13px] font-medium text-ink transition-colors hover:border-orange hover:text-orange disabled:opacity-50"
                   >
-                    {busy ? 'Submittingâ€¦' : 'Request off-site check-in (supervisor approval)'}
+                    {busy ? 'Submitting…' : 'Request off-site check-in (supervisor approval)'}
                   </button>
                 )}
                   </>
@@ -1152,7 +1209,7 @@ export default function Attendance() {
                 </p>
                 {offsiteRequest && (
                   <p className="mt-1 border border-orange/40 bg-orange/5 px-2.5 py-1.5 font-mono text-[10px] text-orange">
-                    Off-site request Â· your supervisor approves it by sharing this code
+                    Off-site request · your supervisor approves it by sharing this code
                   </p>
                 )}
 
@@ -1227,11 +1284,11 @@ export default function Attendance() {
                         : 'cursor-not-allowed bg-paper-3 text-muted',
                     )}
                   >
-                    {busy ? 'Verifyingâ€¦' : intent === 'clock_in' ? 'Confirm check-in' : 'Confirm check-out'}
+                    {busy ? 'Verifying…' : intent === 'clock_in' ? 'Confirm check-in' : 'Confirm check-out'}
                     {intent === 'clock_in' ? <ArrowRight className="size-4" /> : <LogOut className="size-4" />}
                   </button>
                 </div>
-                <p className="mt-2 text-center text-[11px] text-muted">Works once Â· expires in 60 seconds</p>
+                <p className="mt-2 text-center text-[11px] text-muted">Works once · expires in 60 seconds</p>
                 {challengeId && (
                   <button
                     type="button"
@@ -1257,7 +1314,7 @@ export default function Attendance() {
                   {lastReceipt.intent === 'clock_in' ? 'Checked in' : 'Checked out'} at {lastReceipt.timestamp}
                 </h2>
                 <p className="mt-1 max-w-xs text-[13px] text-muted">
-                  Verified by {lastReceipt.issuer} Â· location recorded once.
+                  Verified by {lastReceipt.issuer} · location recorded once.
                 </p>
                 <div className="mt-4 grid w-full max-w-xs grid-cols-2 gap-px border border-rule bg-rule">
                   {[
@@ -1295,11 +1352,11 @@ export default function Attendance() {
         <div className="space-y-4">
           <SectionCard title="Shift details" bodyClassName="divide-y divide-rule">
             {[
-              ['Site', activeWorkspace?.name ?? 'â€”'],
+              ['Site', activeWorkspace?.name ?? '—'],
               ['Role', actingMember.title],
-              ['Shift', todayShift ? `${todayShift.startTime}â€“${todayShift.endTime}` : 'Unscheduled'],
+              ['Shift', todayShift ? `${todayShift.startTime}–${todayShift.endTime}` : 'Unscheduled'],
               ['Break', todayShift ? `${todayShift.breakMinutes} min` : `${activeSession?.breakMinutes ?? 0} min used`],
-              ['Supervisor', primaryManager?.displayName ?? 'â€”'],
+              ['Supervisor', primaryManager?.displayName ?? '—'],
             ].map(([k, v]) => (
               <div key={k} className="flex items-center justify-between px-4 py-2.5">
                 <span className="text-[12px] text-muted">{k}</span>
@@ -1322,7 +1379,7 @@ export default function Attendance() {
                       <div className="font-mono text-[10px] text-muted">{formatClock(evt.serverTimestampIso)}</div>
                       <div className="text-[12px] text-ink-2 capitalize">
                         {evt.eventType.replace(/_/g, ' ')}
-                        {typeof evt.distanceMeters === 'number' ? ` Â· ${Math.round(evt.distanceMeters)} m` : ''}
+                        {typeof evt.distanceMeters === 'number' ? ` · ${Math.round(evt.distanceMeters)} m` : ''}
                       </div>
                     </div>
                   </li>

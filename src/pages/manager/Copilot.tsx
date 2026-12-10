@@ -5,6 +5,7 @@ import { StatusDot, Tag } from '@/components/ui/StatusDot'
 import { useCrewOS } from '@/context/CrewOSContext'
 import { getAuthHeader } from '@/lib/firebase'
 import type { ShiftBriefResponse } from '@/types/crewos'
+import { sanitizeSuggestedActions } from '@/lib/sanitizeBrief'
 
 const SUGGESTIONS = [
   'Who is late or missing today?',
@@ -338,11 +339,11 @@ export default function Copilot() {
                   </div>
                 ))}
               </div>
-              {brief.suggestedActions?.length > 0 && (
+              {sanitizeSuggestedActions(brief.suggestedActions).length > 0 && (
                 <div>
                   <div className="mono-label mb-2">Suggested actions</div>
                   <ul className="space-y-1.5 text-[13px] text-ink-2">
-                    {brief.suggestedActions.map((act, i) => (
+                    {sanitizeSuggestedActions(brief.suggestedActions).map((act, i) => (
                       <li key={i} className="border border-rule bg-paper-2 px-3 py-2">
                         <div className="font-medium text-ink">{act.title}</div>
                         <div className="text-[12px] text-muted">{act.detail}</div>
