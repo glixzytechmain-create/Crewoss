@@ -1,4 +1,4 @@
-<img width="1920" height="1080" alt="image" src="https://github.com/user-attachments/assets/2463d181-eaae-4852-9e8c-7063247a2517" /># CrewOS — the workforce OS for hourly crews
+# CrewOS — the workforce OS for hourly crews
 
 CrewOS makes every clock-in provable. A supervisor issues a one-time
 ManagerKey PIN, the employee checks in inside the site geofence, and the shift
